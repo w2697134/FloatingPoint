@@ -37,15 +37,21 @@ partial class WinHelper {
         CloseDecision();fullAccess=false;DisconnectAgent();meter=null;api.Clear();
     }
     void Append(string delta){
-        if(streaming==null){
+        if(streamingBuffer==null){
+            streamingBuffer=new System.Text.StringBuilder(delta);
+            pendingDelta.Clear();
             nextPaint=DateTime.UtcNow.AddMilliseconds(240);
             startingStream=true;
             try{AddMessage(delta,false);}finally{startingStream=false;}
-            streaming=(TextBox)((Border)messages.Children[messages.Children.Count-1]).Tag;
-        }else{
+            if(!webReady&&messages.Children.Count>0)
+                streaming=(TextBox)((Border)messages.Children[messages.Children.Count-1]).Tag;
+            return;
+        }
+        streamingBuffer.Append(delta);
+        if(!webReady&&streaming!=null){
             bool bottom=scroll.ScrollableHeight-scroll.VerticalOffset<24;
             streaming.AppendText(delta);
-            if(!webReady&&DateTime.UtcNow>=nextPaint&&Mouse.Captured==null&&bottom){
+            if(DateTime.UtcNow>=nextPaint&&Mouse.Captured==null&&bottom){
                 int n=streaming.Text.Length;
                 var last=(Border)messages.Children[messages.Children.Count-1];
                 FormatMessage(last,n>12000);
@@ -53,7 +59,7 @@ partial class WinHelper {
             }
             if(bottom)scroll.ScrollToEnd();
         }
-        WebUpdate(false);
+        if(webReady)WebDelta(delta);
     }
     async void Submit()
     {
@@ -111,7 +117,7 @@ partial class WinHelper {
             else await api.Ask(s,pending.Token,windowK,model,effort,Append,photos);
             received=true;
             if(current!=null&&!AgentMode){
-                if(api.Verification!=null&&streaming!=null){
+                if(api.Verification!=null&&IsStreaming){
                     current.rows[current.rows.Count-1].verification=api.Verification;
                     current.rows[current.rows.Count-1].trials=api.Trials;
                     resultState=api.Verification;
@@ -124,7 +130,7 @@ partial class WinHelper {
 
             resultState=pending.IsCancellationRequested?"已停止":"未完成";
             if(pending.IsCancellationRequested){
-                if(streaming==null)AddMessage("已停止",false,true);
+                if(!IsStreaming)AddMessage("已停止",false,true);
                 return;
             }
             if(box.Text.Length==0&&!HasAttachments){box.Text=draft;anchor=caret=draft.Length;pics.AddRange(photos);attached.AddRange(names);documents.AddRange(docs);DrawChips();DrawTray();}

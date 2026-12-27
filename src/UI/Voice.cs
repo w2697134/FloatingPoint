@@ -272,20 +272,26 @@ partial class WinHelper {
     async void BeginVoice(){
         if(recording!=null||quitting)return;
         badgeOpen=false;StopPlayback();var capture=new VoiceCapture();recording=capture;finishing=discardRecording=false;
+        string part=null;
         try{
             Directory.CreateDirectory(RecordingDir);
             DateTime started=DateTime.Now;elapsedVoice.Restart();DrawBadge();ReloadVoices();
-            capture.Start();
+            var path=Path.Combine(RecordingDir,started.ToString("yyyy-MM-dd_HH-mm-ss-fff",System.Globalization.CultureInfo.InvariantCulture)+".wav");
+            part=path+".part";
+            capture.Start(part);
             try{if(VoiceTextAvailable())VoiceText.Warm();}catch{}
 
-            byte[] wav=await capture.Done;
-            if(discardRecording||quitting)return;
-            if(wav.Length<6200){VoiceNotice("录音太短或没有声音");return;}
-            var path=Path.Combine(RecordingDir,started.ToString("yyyy-MM-dd_HH-mm-ss-fff",System.Globalization.CultureInfo.InvariantCulture)+".wav");
-            AtomicFile.Write(path,wav);
+            long size=await capture.Done;
+            if(discardRecording||quitting){try{if(File.Exists(part))File.Delete(part);}catch{}return;}
+            if(size<6200){try{if(File.Exists(part))File.Delete(part);}catch{}VoiceNotice("录音太短或没有声音");return;}
+            if(File.Exists(path))File.Replace(part,path,null);else File.Move(part,path);
+            part=null;
             if(VoiceTextAvailable())EnqueueVoice(path);
 
-        }catch(Exception ex){RunLog.Error("录音失败",ex);VoiceNotice(ex is IOException?"无法保存录音":"无法录音，请检查默认播放设备");}
+        }catch(Exception ex){
+            if(part!=null)try{if(File.Exists(part))File.Delete(part);}catch{}
+            RunLog.Error("录音失败",ex);VoiceNotice(ex is IOException?"无法保存录音":"无法录音，请检查默认播放设备");
+        }
         finally{
             elapsedVoice.Stop();recording=null;finishing=false;capture.Dispose();
             if(!quitting){DrawBadge();ReloadVoices();if(exitAfterRecording){exitAfterRecording=false;ExitApp();}}

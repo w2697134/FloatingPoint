@@ -113,6 +113,7 @@ function Chat({list,id,locked,live}){
  const waiting=locked&&list.length>0;
  useLayoutEffect(()=>{requestAnimationFrame(bottom)});
  return <>{!list.length&&!locked&&<div className="welcome">
+ <div className="float-mark" aria-hidden="true"/>
  <span>有什么想问的？</span></div>}{list.map((m,i)=><Message key={id+':'+i} i={i} m={m} live={live&&i===list.length-1} locked={locked}/>)}{waiting&&<Waiting text={actionText}/>}<button id="jump" aria-label="回到最新消息" className="jump" onClick={()=>{following=true;bottom()}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={icons.down}/></svg></button></>
 }
 function draw(){root.render(<Chat list={rows} id={generation} locked={busy} live={latest}/>)}
@@ -125,6 +126,7 @@ bridge.addEventListener('message',({data:p})=>{
  if(p.op==='reset'){getSelection()?.removeAllRanges();generation=p.id;rows=p.rows;following=true}
  else if(p.id!==generation)return;
  if(p.op==='append'){rows=rows.concat([p.row]);if(p.row.mine){getSelection()?.removeAllRanges();following=true}}
+ if(p.op==='delta'&&rows.length&&p.index===rows.length-1){const prev=rows[rows.length-1];rows=rows.slice(0,-1).concat([{...prev,text:(prev.text||'')+(p.chunk||'')}])}
  if(p.op==='update'&&rows.length&&p.index===rows.length-1)rows=rows.slice(0,-1).concat([p.row]);
  if(p.ink){
    const style=document.body.style

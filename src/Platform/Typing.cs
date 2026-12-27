@@ -33,7 +33,6 @@ sealed class KeyHook
 
     public Action<int, int, bool> Key;   // virtual key, scan code, pressed
     public Action<int, int> Click;       // screen pixels
-    public Func<int,bool> GlobalChord;
     public Action Leave;                 // Alt or Win: hand the keyboard back
     volatile bool active;
     public volatile bool ClipEscapeNeeded,Composing;
@@ -56,11 +55,10 @@ sealed class KeyHook
         lock (gate) {
             active = true;
             if (thread != 0) return true;
-            bool ok = false;
-            var ready = new ManualResetEvent(false);
-            var t = new Thread(() => Run(ready, ref ok)) { IsBackground = true, Name = "WinHelperKeys" };
+            var ready = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            var t = new Thread(() => Run(ready)) { IsBackground = true, Name = "WinHelperKeys" };
             t.Start();
-            ready.WaitOne(3000);
+            bool ok = ready.Task.Wait(3000) && ready.Task.Result;
             if (!ok) active = false;
             return ok;
         }
@@ -73,14 +71,14 @@ sealed class KeyHook
         lock (gate) { if (thread != 0) PostThreadMessage(thread, Check, IntPtr.Zero, IntPtr.Zero); }
     }
 
-    void Run(ManualResetEvent ready, ref bool ok)
+    void Run(System.Threading.Tasks.TaskCompletionSource<bool> ready)
     {
         var module = GetModuleHandle(null);
         keyHook = SetWindowsHookEx(13, keyProc, module, 0);
         mouseHook = SetWindowsHookEx(14, mouseProc, module, 0);
-        ok = keyHook != IntPtr.Zero && mouseHook != IntPtr.Zero;
+        bool ok = keyHook != IntPtr.Zero && mouseHook != IntPtr.Zero;
         if (ok) thread = GetCurrentThreadId();
-        ready.Set();
+        ready.TrySetResult(ok);
         if (ok) {
             Msg m;
             while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {
@@ -136,8 +134,6 @@ sealed class KeyHook
             return CallNextHookEx(keyHook,code,w,ref k);
         }
         if(!held.Contains(vk)){
-            if(GetAsyncKeyState(0x11)<0&&GlobalChord!=null&&GlobalChord(vk))
-                return CallNextHookEx(keyHook,code,w,ref k);
             if(vk==0x1B&&!ClipEscapeNeeded&&!Composing){
                 if(!up){active=false;var end=Leave;if(end!=null)end();}
                 return CallNextHookEx(keyHook,code,w,ref k);
@@ -211,10 +207,6 @@ partial class WinHelper
         inputHost.Children.Add(box); inputHost.Children.Add(layer);
         blink.Interval = TimeSpan.FromMilliseconds(530);
         blink.Tick += delegate { if (typing) cursor.Visibility = cursor.Visibility == Visibility.Visible ? Visibility.Hidden : Visibility.Visible; };
-        keys.GlobalChord=vk=>{
-            int index=Array.IndexOf(chords,((GetAsyncKeyState(0x10)<0?6:2)<<8)|vk);
-            return index>=0&&Bound(ShortcutIds[index]);
-        };
         keys.Key = (vk, scan, down) => Dispatcher.BeginInvoke(new Action(() => OnKey(vk, scan, down)));
         keys.Click = (x, y) => Dispatcher.BeginInvoke(new Action(() => ClickedAt(x, y)));
         keys.Leave = () => Dispatcher.BeginInvoke(new Action(StopTyping));

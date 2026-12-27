@@ -26,15 +26,12 @@ static class Bootstrap {
     }
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetErrorMode();
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
-    [STAThread] static void Main(string[] args)
+    [STAThread] static void Main()
     {
         // Children inherit this process-local setting: report loader errors instead of blocking on system dialogs.
-        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
+        EnableModernTls();
         SetErrorMode(GetErrorMode()|1u);
-        bool configure=args.Length==1&&args[0]=="--configure-vision";
-        if(configure)Environment.ExitCode=10;
         RunSingle(@"Local\WinHelper.Public01.Panel",@"Local\FloatWake.Public01",signal=>{
-            if(configure){Environment.ExitCode=Connection.ConfigureVision();return;}
             if(!Connection.Start())return;
             var card=new LaunchCard();
             var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FloatingPoint.Public");
@@ -44,6 +41,10 @@ static class Bootstrap {
                 WinHelper.StartDesktop(signal,card);
             }finally{card.cancelled=true;}
         });
+    }
+    internal static void EnableModernTls(){
+        try{System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.SystemDefault;}
+        catch{System.Net.ServicePointManager.SecurityProtocol|=System.Net.SecurityProtocolType.Tls12;}
     }
     internal static void RunSingle(string lockName,string signalName,Action<EventWaitHandle> run){
         // Publish the wake event before the first instance can own the lock.

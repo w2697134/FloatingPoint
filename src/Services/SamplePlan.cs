@@ -37,10 +37,22 @@ internal sealed partial class CodeCheck {
         if(start<text.Length&&text[start]=='\n')start++;
         return start;
     }
+    static string UnwrapJson(string raw){
+        string s=raw.Trim();
+        var fence=System.Text.RegularExpressions.Regex.Match(s,@"(?s)```(?:json)?[ \t]*\r?\n(.*?)\r?\n?```");
+        if(fence.Success)s=fence.Groups[1].Value.Trim();
+        if(!s.StartsWith("{")){
+            int a=s.IndexOf('{'),b=s.LastIndexOf('}');
+            if(a>=0&&b>a)s=s.Substring(a,b-a+1);
+        }
+        return s;
+    }
     internal static Plan Samples(string text,string lang,string json){
         if(String.IsNullOrWhiteSpace(json)||json.Length>100000)return null;
+        string cleaned=UnwrapJson(json);
+        if(!cleaned.StartsWith("{")||!cleaned.EndsWith("}"))return null;
         try{
-            var doc=new JavaScriptSerializer{RecursionLimit=12}.DeserializeObject(json) as Dictionary<string,object>;
+            var doc=new JavaScriptSerializer{RecursionLimit=12}.DeserializeObject(cleaned) as Dictionary<string,object>;
             if(doc==null||doc.Count!=1||!doc.ContainsKey("samples"))return null;
             var rows=doc["samples"] as object[];
             if(rows==null||rows.Length==0||rows.Length>4)return null;

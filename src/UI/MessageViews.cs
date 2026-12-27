@@ -73,6 +73,7 @@ partial class WinHelper {
         return new SolidColorBrush(Color.FromArgb((byte)Math.Round(c.A*Curve(.05,.13,.21,1.6)),c.R,c.G,c.B));
     }
     void RenderMessage(string text,bool mine,bool error){
+        if(webReady){if(!replaying)Refresh();return;}
         var t=new TextBox{
             Text=text,IsReadOnly=true,Focusable=false,IsTabStop=false,IsInactiveSelectionHighlightEnabled=true,
             Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),FontSize=14,

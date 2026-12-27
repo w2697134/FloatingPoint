@@ -1,6 +1,16 @@
 const esbuild=require('esbuild');
 const fs=require('fs'),path=require('path');
-const result=esbuild.buildSync({entryPoints:['app.jsx'],bundle:true,minify:true,platform:'browser',target:'chrome115',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},outdir:'dist',metafile:true,legalComments:'eof'});
+const woff2Only={
+ name:'woff2-only',
+ setup(build){
+  build.onLoad({filter:/katex\.min\.css$/},args=>{
+   let css=fs.readFileSync(args.path,'utf8');
+   css=css.replace(/,url\([^)]*\.woff\) format\(["']woff["']\)/g,'').replace(/,url\([^)]*\.ttf\) format\(["']truetype["']\)/g,'');
+   return {contents:css,loader:'css',resolveDir:path.dirname(args.path)};
+  });
+ }
+};
+const result=esbuild.buildSync({entryPoints:['app.jsx'],bundle:true,minify:true,platform:'browser',target:'chrome115',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl','.woff2':'dataurl'},plugins:[woff2Only],outdir:'dist',metafile:true,legalComments:'eof'});
 const packages=new Set();
 for(let f of Object.keys(result.metafile.inputs)){
  let d=path.dirname(f);

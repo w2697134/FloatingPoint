@@ -101,7 +101,7 @@ internal sealed class NativeJob : IDisposable {
                     Require(CreateRestrictedToken(user.Token,1,1,ref admin,0,IntPtr.Zero,0,IntPtr.Zero,out token));
                     SetChildAccess(token,user.User);
                 }
-                Require(SetTokenInformation(token,25,ref low,Marshal.SizeOf(typeof(Group))+12));
+                Require(SetTokenInformation(token,25,ref low,Marshal.SizeOf(typeof(Group))));
             }finally{Marshal.FreeHGlobal(admin.sid);Marshal.FreeHGlobal(low.sid);}
         }catch{Dispose();throw;}
     }

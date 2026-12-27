@@ -17,8 +17,8 @@ using Screen = System.Windows.Forms.Screen;
 using CursorPos = System.Windows.Forms.Cursor;
 using Path = System.IO.Path;
 
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 [assembly: AssemblyTitle("浮点")]
 [assembly: AssemblyProduct("浮点")]
 [assembly: AssemblyDescription("桌面悬浮对话工具")]
@@ -52,7 +52,18 @@ class FloatWindow : Window
     {
         if(msg==0x21){handled=true;return new IntPtr(3);}
         if(msg==0x112 && (w.ToInt64()&0xfff0)==0xf020) handled=true;
+        if(msg==0x02E0){
+            int dpi=w.ToInt32()&0xFFFF;
+            if(dpi>=48&&dpi<=960)Scale=dpi/96.0;
+        }
         return IntPtr.Zero;
+    }
+    internal static void RefreshScale(IntPtr h){
+        var src=h!=IntPtr.Zero?HwndSource.FromHwnd(h):null;
+        if(src!=null&&src.CompositionTarget!=null){
+            double m=src.CompositionTarget.TransformToDevice.M11;
+            if(m>=0.5&&m<=10)Scale=m;
+        }
     }
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     public bool Covered(){
@@ -137,8 +148,11 @@ partial class WinHelper : Application
     TextBlock progress;
 
     TextBox streaming;
+    System.Text.StringBuilder streamingBuffer;
+    bool IsStreaming {get{return streamingBuffer!=null;}}
+    string StreamingText {get{return streamingBuffer==null?"":streamingBuffer.ToString();}}
     bool startingStream;
-    DateTime nextPaint;
+    DateTime nextPaint,nextOverlayCheck;
 
 
 #if FLOAT_TEST
@@ -152,9 +166,12 @@ partial class WinHelper : Application
     readonly DispatcherTimer beat=new DispatcherTimer();
     readonly double[] sizes={.56,.75,1.0,1.3};
     int size=1, ticks;
-    bool dragged, menu;
+#if !FLOAT_TEST
+    bool dragged;
     System.Drawing.Point start;
     double oldX,oldY;
+#endif
+    bool menu;
 
     CancellationTokenSource pending;
     Border field,sendButton,composer,latest;
@@ -168,7 +185,7 @@ partial class WinHelper : Application
     const double DotBase=26;
     const double DotMarkBase=18;
     string dotColor="#4285F4", chatColor="#01FFFFFF", systemTextColor="#C4242932", chatTextColor="#C4242932";
-    System.Windows.Shapes.Path dot;
+    System.Windows.Shapes.Path dot=null;
     System.Windows.Shapes.Path DesktopMark(){
         var shape=new System.Windows.Shapes.Path{
             Data=new EllipseGeometry(new Point(50,50),50,50),
@@ -308,22 +325,32 @@ partial class WinHelper : Application
         pet.LocationChanged-=CancelLanding;pet.IsVisibleChanged-=PetVisibilityChanged;
         dot.Visibility=Visibility.Visible;
     }
-    void DisplayChanged(object sender,EventArgs args){Dispatcher.BeginInvoke(new Action(()=>{FitClip();Clamp();Place();PositionVoice();}));}
+    void DisplayChanged(object sender,EventArgs args){Dispatcher.BeginInvoke(new Action(()=>{FloatWindow.RefreshScale(petHandle);FitClip();Clamp();Place();PositionVoice();}));}
     void CheckOverlays(){
-        Privacy.Recheck();
+        bool anyVisible=pet.IsVisible||panel.IsVisible||(voiceBadge!=null&&voiceBadge.IsVisible);
+        if(anyVisible)Privacy.Recheck();
         foreach(Window w in Windows){
             var overlay=w as FloatWindow;
             if(overlay!=null&&overlay.IsVisible&&!overlay.IsMouseCaptureWithin)overlay.CheckTop();
         }
         if(panel.IsAbove(pet))pet.Raise();
     }
+    void TuneBeat(){
+        var want=(pending!=null||recording!=null||typing)?TimeSpan.FromMilliseconds(75):TimeSpan.FromMilliseconds(600);
+        if(beat.Interval!=want)beat.Interval=want;
+    }
     void Animate(object sender,EventArgs args)
     {
         ticks=(ticks+1)%100000;
-        if(ticks%24==0){CheckOverlays();SyncTypeShortcut();}
+        TuneBeat();
+        var now=DateTime.UtcNow;
+        if(now>=nextOverlayCheck){
+            nextOverlayCheck=now.AddMilliseconds(1800);
+            CheckOverlays();SyncTypeShortcut();
+        }
         WatchFocus();VoiceTick();
         if(pending!=null&&meter!=null&&meter.Due())PaintMeter();
-        if(!webReady&&pending!=null&&streaming==null&&progress!=null)
+        if(!webReady&&pending!=null&&!IsStreaming&&progress!=null)
             progress.Text=activity+"  "+new[]{"·  ","·· ","···"}[(ticks/4)%3];
 
     }

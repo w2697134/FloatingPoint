@@ -47,7 +47,7 @@ partial class WinHelper {
         return b;
     }
     Border Options(bool models){
-        var list=new StackPanel{Width=models?154:108};
+        var list=new StackPanel{Width=models?176:108};
         var heading=Label(models?"模型":"思考",11,"#626262",true);
         heading.Margin=new Thickness(5,3,0,7);list.Children.Add(heading);
         bool oll=Endpoint.Active.Protocol=="Ollama";
@@ -64,6 +64,24 @@ partial class WinHelper {
                 }else if(models)SetModel(id);else if(pending==null){effort=id;SaveSelection();}
             },active);
             b.Margin=new Thickness(0,0,0,1);list.Children.Add(b);
+        }
+        if(models&&Connection.Profiles.Count>1){
+            list.Children.Add(new Border{Height=1,Background=Hairline,Margin=new Thickness(4,5,4,5)});
+            var sub=Label("已保存配置",11,"#626262",true);
+            sub.Margin=new Thickness(5,1,0,5);list.Children.Add(sub);
+            foreach(var prof in Connection.Profiles){
+                string pid=prof.Id;
+                bool active=Endpoint.Active!=null&&Endpoint.Active.Id==pid;
+                string label=prof.DisplayName;
+                if(label.Length>18)label=label.Substring(0,17)+"…";
+                var b=MenuChoice(label,()=>{
+                    if(pending!=null||confirmingAccess||active)return;
+                    CloseCapacity();
+                    if(Connection.Select(pid)){NewSession();effort="off";DrawSelectors();}
+                },active);
+                b.ToolTip=prof.DisplayName;
+                b.Margin=new Thickness(0,0,0,1);list.Children.Add(b);
+            }
         }
         return new Border{Child=list,Background=paper,BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(8)};
     }

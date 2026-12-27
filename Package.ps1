@@ -1,12 +1,13 @@
 ﻿$ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
+$stage=$null
 try{
     & ./src/Build.ps1 -TestBuild
     & ./tests/ProductTests.exe
     if($LASTEXITCODE){throw 'Test failed'}
     & ./src/Build.ps1
     $stage=New-Item -Type Directory -Path ("dist/stage-"+[guid]::NewGuid().ToString('N')) -Force
-    Copy-Item src/浮点.exe,src/FloatingPoint.ico,src/native,README.md,AGENT-SETUP.md -Destination $stage.FullName -Recurse
+    Copy-Item src/浮点.exe,src/FloatingPoint.ico,src/native,README.md -Destination $stage.FullName -Recurse
     Copy-Item src/lib/Notices.txt "$stage/Library-Notices.txt"
     Copy-Item src/web/dist/notices.txt "$stage/Web-Notices.txt"
     $zip='dist/FloatingPoint-win-x64.zip'
@@ -17,5 +18,8 @@ try{
     $proc=Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--verify' -Wait -PassThru -WindowStyle Hidden
     if($proc.ExitCode){throw 'Installer verification failed'}
     Get-FileHash $exe,$zip|ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"}|Set-Content dist/SHA256SUMS.txt -Encoding ascii
-}finally{Pop-Location}
+}finally{
+    if($stage -and (Test-Path $stage.FullName)){Remove-Item -LiteralPath $stage.FullName -Recurse -Force -ErrorAction SilentlyContinue}
+    Pop-Location
+}
 

@@ -42,9 +42,22 @@ partial class WinHelper {
         try{pane=new WebPane(this);await pane.Start();}
         catch(Exception ex){Fallback(ex.GetBaseException().Message);}
     }
+    readonly System.Text.StringBuilder pendingDelta=new System.Text.StringBuilder();
     void Fallback(string reason){
         webFailure=reason;webReady=false;
         if(pane!=null)pane.Hide();
+        if(current!=null&&messages.Children.Count==0&&current.rows.Count>0){
+            replaying=true;
+            try{
+                if(streamingBuffer!=null&&current.rows.Count>0)current.rows[current.rows.Count-1].text=streamingBuffer.ToString();
+                foreach(var row in current.rows){
+                    if(row.image==null)RenderMessage(row.text??"",row.mine,row.error);
+                    else try{AddPhoto(Picture.FromEncoded(row.image));}catch{RenderMessage("图片无法显示",false,true);}
+                }
+                if(streamingBuffer!=null&&messages.Children.Count>0)
+                    streaming=(TextBox)((Border)messages.Children[messages.Children.Count-1]).Tag;
+            }finally{replaying=false;}
+        }
         scroll.Visibility=Visibility.Visible;
         scroll.ScrollToEnd();
     }
@@ -56,27 +69,59 @@ partial class WinHelper {
         try{pane.Post(codec.Serialize(data));}catch(Exception e){Fallback(e.Message);}
     }
     void WebTheme(){
-        SendPage(new{op="theme",id=revision,agent=AgentMode,action=liveAction,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=streaming!=null});
+        SendPage(new{op="theme",id=revision,agent=AgentMode,action=liveAction,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=IsStreaming});
     }
     void WebReset(){
-        blankPending=-1;
+        blankPending=-1;pendingDelta.Clear();
         revision++;
         if(webReady)pane.RevealMessages(true);
         if(!webReady)return;
-        if(streaming!=null&&current!=null&&current.rows.Count>0)current.rows[current.rows.Count-1].text=streaming.Text;
-        SendPage(new{op="reset",id=revision,agent=AgentMode,action=liveAction,rows=current==null?new List<Imported>():current.rows,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=streaming!=null});
+        if(IsStreaming&&current!=null&&current.rows.Count>0)current.rows[current.rows.Count-1].text=StreamingText;
+        SendPage(new{op="reset",id=revision,agent=AgentMode,action=liveAction,rows=current==null?new List<Imported>():current.rows,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=IsStreaming});
     }
     void WebAppend(Imported row){
         if(blankPending==revision){blankPending=-1;if(webReady)pane.RevealMessages(true);}
         if(!replaying)SendPage(new{op="append",id=revision,row=row,busy=pending!=null,live=startingStream});
     }
+    void WebDelta(string chunk){
+        if(!webReady||current==null||current.rows.Count==0)return;
+        pendingDelta.Append(chunk);
+        if(DateTime.UtcNow<nextDelta)return;
+        FlushWebDelta();
+    }
+    void FlushWebDelta(){
+        if(!webReady||current==null||current.rows.Count==0||pendingDelta.Length==0)return;
+        nextDelta=DateTime.UtcNow.AddMilliseconds(75);
+        string chunk=pendingDelta.ToString();pendingDelta.Clear();
+        SendPage(new{op="delta",id=revision,index=current.rows.Count-1,chunk=chunk,busy=pending!=null,live=true});
+    }
     void WebUpdate(bool finished){
         if(!webReady||current==null||current.rows.Count==0)return;
         if(!finished&&DateTime.UtcNow<nextDelta)return;
         nextDelta=DateTime.UtcNow.AddMilliseconds(85);
+        pendingDelta.Clear();
         var row=current.rows[current.rows.Count-1];
-        if(streaming!=null)row.text=streaming.Text;
+        if(IsStreaming)row.text=StreamingText;
         SendPage(new{op="update",id=revision,index=current.rows.Count-1,row=row,busy=pending!=null,live=!finished});
+    }
+    async void TrySetClipboardText(string text){
+        for(int i=0;i<4;i++){
+            try{Clipboard.SetText(text);return;}
+            catch(System.Runtime.InteropServices.ExternalException){}
+            await Task.Delay(45);
+        }
+        if(!quitting)Notice("复制失败，剪贴板被占用");
+    }
+    async void TrySetClipboardImage(string base64){
+        System.Windows.Media.Imaging.BitmapSource img;
+        try{using(var ms=new MemoryStream(Convert.FromBase64String(base64)))img=Picture.Read(ms);}
+        catch{Notice("复制图片失败");return;}
+        for(int i=0;i<4;i++){
+            try{Clipboard.SetImage(img);return;}
+            catch(System.Runtime.InteropServices.ExternalException){}
+            await Task.Delay(45);
+        }
+        if(!quitting)Notice("复制图片失败，剪贴板被占用");
     }
     public class ViewEvent{public string op{get;set;}public int generation{get;set;}public int index{get;set;}public string text{get;set;}}
     void Receive(string json){
@@ -90,16 +135,17 @@ partial class WinHelper {
         if(e.op=="ready"){
             webReady=true;scroll.Visibility=Visibility.Collapsed;
             if(latest!=null)latest.Visibility=Visibility.Collapsed;
+            messages.Children.Clear();streaming=null;
             WebReset();return;
         }
         if(!webReady||e.generation!=revision||menu)return;
         if(e.op=="blur"){CloseCapacity();StopTyping();return;}
-        if(e.op=="selection"){if(!String.IsNullOrEmpty(e.text))Clipboard.SetText(e.text);return;}
+        if(e.op=="selection"){if(!String.IsNullOrEmpty(e.text))TrySetClipboardText(e.text);return;}
         if(current==null||e.index<0||e.index>=current.rows.Count)return;
         var item=current.rows[e.index];
         if(e.op=="copy"){
-            if(item.image!=null)Clipboard.SetImage(Picture.Read(new MemoryStream(Convert.FromBase64String(item.image))));
-            else if(!String.IsNullOrEmpty(item.text))Clipboard.SetText(item.text);
+            if(item.image!=null)TrySetClipboardImage(item.image);
+            else if(!String.IsNullOrEmpty(item.text))TrySetClipboardText(item.text);
             return;
         }
         if(pending!=null)return;

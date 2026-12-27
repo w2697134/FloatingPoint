@@ -28,35 +28,62 @@ static class SpeechPack {
         using(var f=File.OpenRead(path))using(var sha=SHA256.Create())
             return String.Equals(BitConverter.ToString(sha.ComputeHash(f)).Replace("-",""),hash,StringComparison.OrdinalIgnoreCase);
     }
+    static async Task<int> ReadWithTimeout(Stream source,byte[] buf,CancellationToken ct){
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using(timeout.Token.Register(()=>{try{source.Dispose();}catch{}})){
+                try{return await source.ReadAsync(buf,0,buf.Length,timeout.Token);}
+                catch(ObjectDisposedException){ct.ThrowIfCancellationRequested();throw new TimeoutException("下载连接超时");}
+                catch(OperationCanceledException){ct.ThrowIfCancellationRequested();throw new TimeoutException("下载连接超时");}
+            }
+        }
+    }
     static async Task Fetch(string file,string url,long size,string hash,long done,long total,CancellationToken ct){
         string part=file+".part";
         if(Valid(file,hash,size))return;
         if(File.Exists(file))File.Delete(file);
-        long offset=File.Exists(part)?new FileInfo(part).Length:0;
-        if(offset>=size)offset=0;
-        using(var request=new HttpRequestMessage(HttpMethod.Get,url)){
-            if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
-            using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct)){
-                response.EnsureSuccessStatusCode();
-                if(response.RequestMessage.RequestUri.Scheme!="https")throw new IOException();
-                if(response.StatusCode==System.Net.HttpStatusCode.OK)offset=0;
-                using(var source=await response.Content.ReadAsStreamAsync())
-                using(ct.Register(source.Dispose))
-                using(var target=new FileStream(part,offset>0?FileMode.Append:FileMode.Create,FileAccess.Write,FileShare.None)){
-                    var buf=new byte[131072];
-                    int read;
-                    while((read=await source.ReadAsync(buf,0,buf.Length,ct))>0){
-                        if(target.Length+read>size)throw new IOException();
-                        target.Write(buf,0,read);
-                        Percent=(int)((done+target.Length)*97/total);
-                        Status="正在下载   "+((done+target.Length)/1000000)+" / "+(total/1000000)+" MB";
+        int[] delays={2000,5000,10000};
+        for(int attempt=0;attempt<=delays.Length;attempt++){
+            ct.ThrowIfCancellationRequested();
+            Exception retryErr=null;
+            try{
+                long offset=File.Exists(part)?new FileInfo(part).Length:0;
+                if(offset>=size)offset=0;
+                using(var request=new HttpRequestMessage(HttpMethod.Get,url)){
+                    if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
+                    using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct)){
+                        response.EnsureSuccessStatusCode();
+                        if(response.RequestMessage.RequestUri.Scheme!="https")throw new IOException();
+                        if(response.StatusCode==System.Net.HttpStatusCode.OK)offset=0;
+                        using(var source=await response.Content.ReadAsStreamAsync())
+                        using(ct.Register(()=>{try{source.Dispose();}catch{}}))
+                        using(var target=new FileStream(part,offset>0?FileMode.Append:FileMode.Create,FileAccess.Write,FileShare.None)){
+                            var buf=new byte[131072];
+                            int read;
+                            while((read=await ReadWithTimeout(source,buf,ct))>0){
+                                if(target.Length+read>size)throw new IOException();
+                                target.Write(buf,0,read);
+                                Percent=(int)((done+target.Length)*97/total);
+                                Status="正在下载   "+((done+target.Length)/1000000)+" / "+(total/1000000)+" MB";
+                            }
+                        }
                     }
                 }
+                break;
+            }catch(Exception ex){
+                ct.ThrowIfCancellationRequested();
+                if(attempt>=delays.Length)throw;
+                retryErr=ex;
+            }
+            if(retryErr!=null){
+                new RunLog().Failure("离线包下载重试 "+(attempt+1)+"/"+delays.Length,retryErr);
+                Status="网络波动，正在续传重试（"+(attempt+1)+"/"+delays.Length+"）…";
+                await Task.Delay(delays[attempt],ct);
             }
         }
         Status="正在校验";
         if(!Valid(part,hash,size)){
-            if(new FileInfo(part).Length>=size)File.Delete(part);
+            if(File.Exists(part)&&new FileInfo(part).Length>=size)File.Delete(part);
             throw new IOException("校验失败");
         }
         File.Move(part,file);
@@ -99,12 +126,17 @@ static class SpeechPack {
         Status="正在检查离线模型";Percent=98;
         var info=new ProcessStartInfo(Python,"-I -c \"from faster_whisper import WhisperModel;WhisperModel('model',device='cpu',compute_type='int8',local_files_only=True)\""){
             WorkingDirectory=Home,UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+        var err=new System.Text.StringBuilder();
         using(var process=Process.Start(info)){
+            process.ErrorDataReceived+=(s,e)=>{if(e.Data!=null&&err.Length<1500)err.AppendLine(e.Data);};
             process.BeginErrorReadLine();
             using(ct.Register(()=>{try{process.Kill();}catch{}})){
                 if(!process.WaitForExit(120000)){process.Kill();throw new TimeoutException();}
                 ct.ThrowIfCancellationRequested();
-                if(process.ExitCode!=0)throw new IOException("模型加载失败");
+                if(process.ExitCode!=0){
+                    if(err.Length>0)new RunLog().Add("离线模型校验失败",err.ToString());
+                    throw new IOException("模型加载失败");
+                }
             }
         }
         File.WriteAllText(Path.Combine(Home,"ready"),"1");Percent=100;

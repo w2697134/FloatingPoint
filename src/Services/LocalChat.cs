@@ -137,7 +137,8 @@ sealed class LocalChat
         }
         var watch=System.Diagnostics.Stopwatch.StartNew();
         var endpoint=Endpoint.Active;
-        var result=await endpoint.Send(instruction,prompt,windowK,effort,x=>{Count(null,x);append(x);},token);
+        var result=await endpoint.Send(instruction,prompt,windowK,effort,x=>{Count(null,x);append(x);},token,
+            extraction?(Action<string>)null:t=>Count(t,null),extraction?CodeCheck.Schema():null);
         EvalSeconds=watch.Elapsed.TotalSeconds;
         InputCount=endpoint.Input;GeneratedCount=endpoint.Output;
         return result;

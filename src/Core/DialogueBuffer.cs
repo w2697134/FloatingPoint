@@ -1,10 +1,18 @@
 ﻿using System;
 using System.Collections.Generic;
 
+internal class ChatMessage {
+    public string role;
+    public string content;
+}
+internal sealed class ChatImageMessage : ChatMessage {
+    public string[] images;
+}
+
 // Model-facing data contains only the user's text, selected images and completed replies.
 internal sealed class DialogueBuffer {
     sealed class Turn {
-        internal object user,assistant;
+        internal ChatMessage user,assistant;
         internal int cost;
     }
     readonly List<Turn> turns=new List<Turn>();
@@ -14,16 +22,16 @@ internal sealed class DialogueBuffer {
         foreach(char c in text??"")units+=c<128?1:4;
         return (int)Math.Min(2000000,12+units/3+pictures*1300);
     }
-    internal static object User(string text,List<string> images) {
-        if(images.Count==0)return new{role="user",content=text??""};
-        return new{role="user",content=String.IsNullOrWhiteSpace(text)?"请描述所附图片。":text,images=images.ToArray()};
+    internal static ChatMessage User(string text,List<string> images) {
+        if(images==null||images.Count==0)return new ChatMessage{role="user",content=text??""};
+        return new ChatImageMessage{role="user",content=text??"",images=images.ToArray()};
     }
     public void Clear(){turns.Clear();}
     public void Commit(string text,List<string> images,string answer,string verification=null) {
         if(String.IsNullOrWhiteSpace(answer))return;
         if(!String.IsNullOrEmpty(verification))answer+="\n\n[本地验证："+verification+"]";
-        turns.Add(new Turn{user=User(text,images),assistant=new{role="assistant",content=answer},
-            cost=Estimate(text,images.Count)+Estimate(answer,0)});
+        turns.Add(new Turn{user=User(text,images),assistant=new ChatMessage{role="assistant",content=answer},
+            cost=Estimate(text,images==null?0:images.Count)+Estimate(answer,0)});
     }
     public void Restore(IEnumerable<WinHelper.Imported> rows) {
         Clear();

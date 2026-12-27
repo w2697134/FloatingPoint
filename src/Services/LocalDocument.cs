@@ -37,13 +37,18 @@ public sealed class LocalDocument {
         var opts=new ProcessStartInfo(python,"-I -X utf8 -c \""+run+"\""){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,
             RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,WorkingDirectory=Path.GetDirectoryName(python)};
+        var err=new StringBuilder();
         using(var p=Process.Start(opts)){
+            p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null&&err.Length<1500)err.AppendLine(e.Data);};
             p.BeginErrorReadLine();
             var output=p.StandardOutput.ReadToEndAsync();
             p.StandardInput.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(path)));p.StandardInput.Close();
             if(!p.WaitForExit(25000)){p.Kill();throw new ApplicationException("读取超时，请拆分后添加");}
             string reply=output.GetAwaiter().GetResult().Trim();
-            if(!reply.StartsWith("OK "))throw new ApplicationException(reply.Length>0&&reply.Length<80?reply:"文档解析失败");
+            if(!reply.StartsWith("OK ")){
+                if(err.Length>0)new RunLog().Add("文档解析 stderr",err.ToString());
+                throw new ApplicationException(reply.Length>0&&reply.Length<80?reply:"文档解析失败");
+            }
             return Encoding.UTF8.GetString(Convert.FromBase64String(reply.Substring(3)));
         }
     }

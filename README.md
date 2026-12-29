@@ -1,22 +1,28 @@
 ﻿# 浮点 · Windows 桌面助手
 
-[下载 2.2.0 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.2.0/FloatingPoint-Desktop-2.2.0-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.2.0/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
+[下载 2.3.0 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.0/FloatingPoint-Desktop-2.3.0-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.0/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
 
 保留桌面浮点的普通 AI 聊天、图片问答、Markdown 和公式、样例验证、截图、系统录音、模拟打字和自定义快捷键。没有内置 Agent、转写引擎、模型权重或账号。
 
 ## 第一次使用
 
 1. 在 Windows x64 上完整解压 ZIP，保留 native 目录，退出旧版再打开浮点.exe。需 .NET Framework 4.8 和 WebView2。程序未签名，启动会请求管理员权限。只在可信环境中使用。程序可能在本机编译、运行模型生成的代码。
-2. 双击浮点，点输入框的「选择模型」。可以先用截图和录音，聊天前再配模型。
+2. 首次打开会检测本机 Ollama、LM Studio 和已下载的模型。未运行的服务可选对应协议后点「获取模型」。本地模型报告的文本、识图、思考能力会显示在首选模型下方，未报告时可手动测试。已有可用配置的用户跳过首次设置。
 3. 选实际使用的服务，核对地址，点「获取模型」。也可以手填 ID，搜索、多选，再选首选模型。点「测试并保存」。需要看图时再点「测试识图」。云端测试可能计费。
-4. 后续到右键浮点 → 其他 → 模型管理。可添加、编辑、删除供应商，设置默认模型。聊天框只显示已保存的模型。临时切换不改变下次启动默认值。
+4. 点「测试并保存」一次，之后从聊天框切换「本地 / 云端」。两个入口分别记住上一次手动选择的模型。未配置的一类会打开对应的设置页，取消不切换。切换会保留原会话和草稿，不转发历史。右键浮点 → 其他 → 模型管理，可管理多个供应商和模型，单独设定下次启动默认值。
+
+## 模型加载和卸载
+
+按连接地址区分本机回环和远程接口。使用本机代理访问云端时勾选「本机代理转发至云端」。Ollama 的 :cloud 和 -cloud 模型按云端处理。程序不会把本地请求自动改投其他服务。
 
 | 使用场景 | 选择 | 地址与驻留 |
 | --- | --- | --- |
 | 本机 Ollama | Ollama | http://127.0.0.1:11434/api · 自启服务、按需加载，空闲 10 分钟卸载模型 |
-| 本机 LM Studio | LM Studio | http://127.0.0.1:1234/v1 · 开启服务器和 JIT，浮点请求 600 秒 TTL |
+| 本机 LM Studio | LM Studio | http://127.0.0.1:1234/v1 · 开启 JIT，浮点尝试通过签名有效的 lms.exe 启动服务并请求 600 秒 TTL |
 | 其他本地服务 | 对应原生或兼容协议 | 由服务端配置启动、加载和卸载 |
 | 云端或网关 | 对应服务、Chat Completions、Responses、Anthropic 或 Gemini | 使用服务商提供的 HTTPS 基址和本人密钥，客户端不控制显存 |
+
+已安装且签名可验证的默认本机服务，在点击获取模型、测试或发消息时按需启动。服务已开启则复用。非默认端口和其他服务请自行启动。空闲计时由后端执行，卸载模型不等于退出服务。LM Studio 需启用 JIT，手动加载或不支持 TTL 的版本请在服务端设置。应用不强杀服务，不自动下载模型。
 
 [本地详细参考](src/reference/LOCAL.md) · [云端详细参考](src/reference/CLOUD.md)
 
@@ -42,3 +48,7 @@
 ## 构建
 
 在 Windows x64 用 PowerShell 7 运行 ./Package.ps1。前端已预构建，修改时在 src/web 执行 npm ci 及 node build.cjs。第三方声明见 src/lib、src/web/dist、src/native。
+
+## 致谢
+
+本地与云端分别记忆、按接口地址分类的思路参考了 [HarperCA 的兼容性提交](https://github.com/HarperCA/FloatingPoint/commit/c791396)。当前版本保留多供应商管理与独立的启动默认值。模型发现参考 [OpenClaw](https://github.com/openclaw/openclaw/tree/main/extensions/ollama) 和 [Cherry Studio](https://github.com/CherryHQ/cherry-studio/tree/main/src/main/ai/provider) 的接口设计。

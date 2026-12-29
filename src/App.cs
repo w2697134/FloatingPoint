@@ -17,8 +17,8 @@ using Screen = System.Windows.Forms.Screen;
 using CursorPos = System.Windows.Forms.Cursor;
 using Path = System.IO.Path;
 
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 [assembly: AssemblyTitle("浮点")]
 [assembly: AssemblyProduct("浮点")]
 [assembly: AssemblyDescription("桌面悬浮对话工具")]
@@ -226,7 +226,7 @@ partial class WinHelper : Application
         var handle=new WindowInteropHelper(pet).EnsureHandle();
         FloatWindow.Scale=HwndSource.FromHwnd(handle).CompositionTarget.TransformToDevice.M11;
         launch.Current=LaunchCard.Stage.Shortcuts;
-        model=Connection.LoadDefault();
+        model=Connection.ActiveId;
         SetupTray(handle);LoadTypeSettings();SyncTypeShortcut();pet.Closing+=KeepAlive;panel.Closing+=KeepAlive;
         launch.Current=LaunchCard.Stage.Preferences;
         var area=Screen.PrimaryScreen.WorkingArea;

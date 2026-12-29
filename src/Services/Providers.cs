@@ -61,10 +61,41 @@ sealed partial class Endpoint {
         if(!String.IsNullOrEmpty(Key))
             request.Headers.Add(ant?"x-api-key":gem?"x-goog-api-key":"Authorization",(ant||gem?"":"Bearer ")+Key);
     }
-    internal static Task<string[]> DetectOllama(string address,CancellationToken token){
-        var e=new Endpoint{Protocol="Ollama",Url=address};
-        if(!e.BaseAddress().IsLoopback)throw new ApplicationException("自动检测仅支持本机");
-        return e.ListModels(token);
+    internal static string CapabilityLabel(string protocol,string id,object payload){
+        var labels=new List<string>();
+        if(protocol=="Ollama"){
+            var caps=Get(payload,"capabilities") as object[];
+            if(caps==null)return "";
+            if(Array.IndexOf(caps,"completion")>=0)labels.Add("文本");
+            if(Array.IndexOf(caps,"vision")>=0)labels.Add("识图");
+            if(Array.IndexOf(caps,"thinking")>=0)labels.Add("思考");
+            if(Array.IndexOf(caps,"embedding")>=0)labels.Add("向量");
+        }else{
+            foreach(var item in Get(payload,"models") as object[]??new object[0]){
+                if(!Object.Equals(Get(item,"key"),id))continue;
+                if(Object.Equals(Get(item,"type"),"llm"))labels.Add("文本");
+                if(Object.Equals(Get(item,"capabilities","vision"),true))labels.Add("识图");
+                if(Object.Equals(Get(item,"capabilities","reasoning"),true))labels.Add("思考");
+                break;
+            }
+        }
+        return String.Join(" · ",labels);
+    }
+    internal async Task<string> DescribeLocal(CancellationToken token){
+        bool oll=Protocol=="Ollama";
+        var root=BaseAddress();
+        if(!LocalService||String.IsNullOrEmpty(Model)||(!oll&&Protocol!="LM Studio")||
+           (!oll&&root.AbsolutePath.TrimEnd('/')!="/v1"))return "";
+        var json=new JavaScriptSerializer{MaxJsonLength=4194304};
+        using(var req=new HttpRequestMessage(oll?HttpMethod.Post:HttpMethod.Get,oll?
+            root.AbsoluteUri+"/show":root.GetLeftPart(UriPartial.Authority)+"/api/v1/models")){
+            Authenticate(req);
+            if(oll)req.Content=new StringContent(json.Serialize(new{model=Model}),System.Text.Encoding.UTF8,"application/json");
+            using(var res=await local.SendAsync(req,token)){
+                if(!res.IsSuccessStatusCode)return "";
+                return CapabilityLabel(Protocol,Model,json.DeserializeObject(await res.Content.ReadAsStringAsync()));
+            }
+        }
     }
     internal async Task<string[]> ListModels(CancellationToken token){
         var root=BaseAddress();

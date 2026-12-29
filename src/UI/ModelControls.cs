@@ -20,14 +20,39 @@ using Path = System.IO.Path;
 partial class WinHelper {
     void ChooseConnection(){
         if(managingProviders||importing||pending!=null)return;
-        if(Connection.Groups.Count>0){OpenOptions(modelTarget,Options(true));return;}
-        if(current!=null&&current.rows.Count>0&&!LeaveConversation())return;
-        CloseCapacity();StopTyping();managingProviders=true;
+        OpenOptions(modelTarget,Options(true));
+    }
+    void SwitchLocation(bool cloud){
+        CloseCapacity();
+        if(managingProviders||importing||pending!=null)return;
+        string id;
+        var selected=Connection.Recent(cloud,out id);
+        if(selected!=null){PickProvider(selected,id);return;}
+        StopTyping();managingProviders=true;
         try{
-            if(Connection.Edit(true)){
-                model=Connection.ActiveId;effort="off";DrawSelectors();Refresh();WebTheme();
-            }
+            if(!Connection.Edit(true,null,cloud))return;
         }finally{managingProviders=false;StartTyping();}
+        selected=Connection.Recent(cloud,out id);
+        if(selected!=null)PickProvider(selected,id);
+    }
+    Border LocationButton(bool cloud){
+        string id;
+        var saved=Connection.Recent(cloud,out id);
+        string caption=cloud?"云端":"本地";
+        var b=Button("",()=>SwitchLocation(cloud));
+        bool selected=CustomModel&&model==Connection.ActiveId&&IsCloud==cloud;
+        var row=new DockPanel();
+        var title=Label((selected?"✓  ":"")+caption,12,Ink,true);
+        title.Width=66;
+        Add(row,title,Dock.Left);
+        var detail=Label(saved==null?"＋ 配置":id,11,Ink);
+        detail.TextWrapping=TextWrapping.NoWrap;detail.TextTrimming=TextTrimming.CharacterEllipsis;
+        detail.TextAlignment=TextAlignment.Right;
+        detail.Opacity=.78;row.Children.Add(detail);
+        b.Child=row;b.Height=31;b.Padding=new Thickness(7,0,7,0);
+        b.ToolTip=saved==null?"配置"+caption+"模型":saved.Caption+" · "+id;
+        System.Windows.Automation.AutomationProperties.SetName(b,caption+" "+detail.Text);
+        return b;
     }
     Border modelTarget;
     void ChangeOption(int size){
@@ -67,14 +92,17 @@ partial class WinHelper {
     void PickProvider(Endpoint profile,string id){
         CloseCapacity();
         if(pending!=null||importing||managingProviders)return;
-        if(model==Connection.ActiveId&&CustomModel&&profile==Endpoint.Active&&profile.Model==id)return;
-        if(!LeaveConversation())return;
+        bool same=model==Connection.ActiveId&&CustomModel&&profile==Endpoint.Active&&profile.Model==id;
+        if(!same&&(current!=null||CustomModel)&&!SaveDraft())return;
+        try{Connection.Remember(profile,id);}catch{Notice("无法保存模型选择，请检查磁盘权限");return;}
+        if(same){StartTyping();return;}
+        if(current!=null&&!LeaveConversation(false))return;
         Connection.Activate(profile,id);model=Connection.ActiveId;
         effort="off";
         DrawSelectors();Refresh();WebTheme();StartTyping();
     }
     Border Options(bool models){
-        var list=new StackPanel{Width=models&&Connection.Groups.Count>0?235:models?154:108};
+        var list=new StackPanel{Width=models?235:108};
         var heading=Label(models?"模型":"思考",11,"#626262",true);
         heading.Margin=new Thickness(5,3,0,7);list.Children.Add(heading);
         bool remoteStyle=CustomModel&&Endpoint.Active!=null&&Endpoint.Active.Protocol!="Ollama";
@@ -88,7 +116,14 @@ partial class WinHelper {
             },active);
             b.Margin=new Thickness(0,0,0,1);list.Children.Add(b);
         }
-        if(models&&Connection.Groups.Count>0)AddModelGroups(list);
+        if(models){
+            list.Children.Add(LocationButton(false));
+            list.Children.Add(LocationButton(true));
+            if(Connection.Groups.Count>0){
+                list.Children.Add(new Border{Height=1,Background=Hairline,Margin=new Thickness(6,4,6,4)});
+                AddModelGroups(list);
+            }
+        }
         return new Border{Child=list,Background=paper,BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(8)};
     }
     Border CompactButton(string label,Action click,bool active){
@@ -220,7 +255,7 @@ partial class WinHelper {
         Border provider=null,capacity=null,level=null;
         string name=CustomModel?Connection.ModelName(model):"";
         modelTarget=provider=CompactButton(CustomModel?(name.Length>10?name.Substring(0,9)+"…":name):"选择模型",ChooseConnection,CustomModel);
-        provider.ToolTip=CustomModel?name:"配置本地或云端模型";
+        provider.ToolTip=CustomModel?(IsCloud?"云端 · ":"本地 · ")+name:"配置本地或云端模型";
         capacity=CompactButton(windowK+"K",()=>OpenCapacity(capacity),false);
         capacity.ToolTip="对话上下文预算";
         level=CompactButton("思考"+EffortLabel,()=>OpenOptions(level,Options(false)),effort!="off");

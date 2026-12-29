@@ -31,6 +31,7 @@ static class Bootstrap {
         // Children inherit this process-local setting: report loader errors instead of blocking on system dialogs.
         SetErrorMode(GetErrorMode()|1u);
         RunSingle(@"Local\WinHelper.A6425.Panel",@"Local\FloatWake.A6425",signal=>{
+            if(String.IsNullOrEmpty(Connection.LoadDefault())&&!Connection.Edit(true))return;
             var card=new LaunchCard();
             var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WinHelper");
             if(SkipLaunch(dir))card.finished=true;

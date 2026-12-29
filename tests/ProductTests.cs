@@ -182,6 +182,20 @@ partial class WinHelper{
             endpoint.Url="http://localhost:11434";endpoint.Model="sample:cloud";endpoint.ApplyLifetime(payload);
             Check(!endpoint.LocalService&&payload.Count==0,"cloud alias");
         }
+        var lmMock=new TestTransport{reply="data: {\"choices\":[{\"delta\":{\"content\":\"yes\"}}]}\n\ndata: [DONE]\n"};
+        using(var http=new HttpClient(lmMock)){
+            var lm=new Endpoint{Protocol="LM Studio",Model="demo",Url="http://127.0.0.1:1234/v1",TestClient=http};
+            var messages=new List<object>{new{role="user",content="test"}};
+            var response=await lm.Send("answer",messages,16,"off",delegate{},CancellationToken.None);
+            Check(response=="yes"&&lmMock.request.Contains("\"ttl\":600")&&!lmMock.request.Contains("keep_alive"),"LM Studio JIT wire TTL");
+            lm.CloudRelay=true;
+            await lm.Send("answer",messages,16,"off",delegate{},CancellationToken.None);
+            Check(!lmMock.request.Contains("\"ttl\"")&&!lmMock.request.Contains("keep_alive"),"no local lifecycle on relay wire");
+        }
+        var parser=new System.Web.Script.Serialization.JavaScriptSerializer();
+        var metadata=parser.DeserializeObject("{\"models\":[{\"key\":\"demo\",\"type\":\"llm\",\"capabilities\":{\"vision\":true}}]}");
+        Check(Endpoint.CapabilityLabel("LM Studio","demo",metadata).Contains("识图"),"LM Studio vision metadata");
+        Check(OllamaRuntime.ManagedStudio(new Uri("http://127.0.0.1:1234/v1"))&&!OllamaRuntime.ManagedStudio(new Uri("http://127.0.0.1:8080/v1")),"LM default endpoint only");
         int starts=0;
         Func<CancellationToken,Task<bool>> check=t=>Task.FromResult(starts>0);
         Func<CancellationToken,Task> run=t=>{starts++;return Task.FromResult(0);};
@@ -193,6 +207,25 @@ partial class WinHelper{
         Check(!localRef.Contains("内置 Qwen")&&!cloudRef.Contains("DEEPSEEK_API_KEY"),"no private presets in instructions");
         if(Environment.GetEnvironmentVariable("FLOAT_TEST_OLLAMA")=="1"){
             Check(File.Exists(OllamaRuntime.Find()),"signed ollama");
+            using(var timer=new System.Windows.Forms.Timer{Interval=160}){
+                int ticks=0;bool detected=false;
+                timer.Tick+=delegate{
+                    if(System.Windows.Forms.Application.OpenForms.Count==0)return;
+                    var f=System.Windows.Forms.Application.OpenForms[0];
+                    var models=(System.Windows.Forms.ComboBox)f.Controls["model"];
+                    if(++ticks>70){f.Close();return;}
+                    if(models.Items.Count==0||f.Controls["capabilities"].Text.Length==0)return;
+                    detected=f.Controls["capabilities"].Text.Contains("识图");
+                    Console.WriteLine("First run "+models.Items.Count+" / "+f.Controls["capabilities"].Text);
+                    using(var bitmap=new System.Drawing.Bitmap(f.Width,f.Height)){
+                        f.DrawToBitmap(bitmap,new System.Drawing.Rectangle(0,0,f.Width,f.Height));
+                        bitmap.Save(Path.Combine(Path.GetTempPath(),"fp-first-config.png"),System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    f.Close();
+                };
+                timer.Start();Connection.Edit(true);
+                Check(detected,"first page discovers local vision model");
+            }
             var local=new Endpoint{Protocol="Ollama",Url=OllamaRuntime.DefaultUrl,Model=Environment.GetEnvironmentVariable("FLOAT_TEST_MODEL_ID")};
             Connection.StoreProfile(local,null);
             var reply=await new LocalChat().Ask("Reply only OK",CancellationToken.None,16,Connection.ActiveId,"off",delegate{});
@@ -625,6 +658,46 @@ partial class WinHelper{
             Chat();PickProvider(extra,"first");
             Check(CustomModel&&model==Connection.ActiveId&&model.EndsWith("/first"),"choose custom model");
             Check(Connection.RestoreModel(custom)&&Endpoint.Active.Model=="second","restore exact provider");
+            var cloud=new Endpoint{Protocol="OpenAI",Url="https://example.org/v1",Model="team/default",Models=new List<string>{"team/default","team/fast"}};
+            Connection.StoreProfile(cloud,null);
+            var relay=new Endpoint{Protocol="OpenAI",Url="http://localhost:9911/v1",Model="relay",CloudRelay=true};
+            Connection.StoreProfile(relay,null);
+            var relayBody=new Dictionary<string,object>();relay.ApplyLifetime(relayBody);
+            Check(!relay.LocalService&&relayBody.Count==0,"explicit cloud relay");
+            var mixed=new Endpoint{Protocol="Ollama",Url="http://127.0.0.1:11434/api",Model="normal"};
+            Check(mixed.LocalModel("normal")&&!mixed.LocalModel("remote:cloud"),"mixed server routing");
+            string chosenId;
+            Chat();PickProvider(extra,"first");
+            box.Text="private draft";
+            SwitchLocation(true);
+            Check(IsCloud&&box.Text==""&&current==null&&Endpoint.Active==cloud,"switch isolates local draft");
+            PickProvider(cloud,"team/fast");
+            SwitchLocation(false);
+            Check(!IsCloud&&Endpoint.Active==extra&&extra.Model=="first","quick local restore");
+            SwitchLocation(true);
+            Check(IsCloud&&Endpoint.Active==cloud&&cloud.Model=="team/fast","quick cloud restore");
+            CardPreview(Options(true),"locations");
+            model=Connection.LoadDefault();
+            Check(model==custom&&Connection.Groups.Count==3,"startup default independent of last switch");
+            Check(Connection.Recent(true,out chosenId)!=null&&chosenId=="team/fast","cloud memory survives restart");
+            Check(Connection.Recent(false,out chosenId)!=null&&chosenId=="first","local memory survives restart");
+            var previousCloud=Connection.Groups[1];
+            Connection.Remove(previousCloud);
+            Check(Connection.Recent(true,out chosenId).CloudRelay&&chosenId=="relay","deleted profile removed from recent");
+            Connection.Remove(Connection.Groups[1]);
+            Check(Connection.Recent(true,out chosenId)==null,"no cloud fallback to local");
+            using(var timer=new System.Windows.Forms.Timer{Interval=160}){
+                bool cloudForm=false;
+                timer.Tick+=delegate{
+                    if(System.Windows.Forms.Application.OpenForms.Count==0)return;
+                    var f=System.Windows.Forms.Application.OpenForms[0];
+                    cloudForm=f.Controls["protocol"].Text=="OpenAI"&&f.Controls["model"].Text=="";
+                    f.Close();
+                };
+                timer.Start();SwitchLocation(true);
+                Check(cloudForm&&Connection.ActiveId==custom,"missing cloud opens setup and cancel preserves current");
+            }
+            extra=Endpoint.Active;
             Connection.Remove(extra);Check(!Connection.RestoreModel(custom),"removed profile cannot redirect");
             model=Connection.ActiveId;Menu();await Task.Delay(240);
             OtherPage();ShortcutsPage();await Preview("shortcuts");

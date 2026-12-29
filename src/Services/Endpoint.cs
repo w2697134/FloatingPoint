@@ -13,8 +13,13 @@ sealed partial class Endpoint {
 #if FLOAT_TEST
     internal HttpClient TestClient;
 #endif
-    internal bool CloudTag { get{return (Model??"").EndsWith(":cloud",StringComparison.OrdinalIgnoreCase)||(Model??"").EndsWith("-cloud",StringComparison.OrdinalIgnoreCase);} }
-    internal bool LocalService { get{return BaseAddress().IsLoopback&&!CloudTag;} }
+    public bool CloudRelay {get;set;}
+    internal bool LocalModel(string id){
+        if(CloudRelay||!BaseAddress().IsLoopback)return false;
+        return !(id??"").EndsWith(":cloud",StringComparison.OrdinalIgnoreCase)&&
+               !(id??"").EndsWith("-cloud",StringComparison.OrdinalIgnoreCase);
+    }
+    internal bool LocalService {get{return LocalModel(Model);}}
     internal void ApplyLifetime(Map body){
         if(!LocalService)return;
         if(Protocol=="Ollama")body["keep_alive"]=OllamaRuntime.KeepAlive;
@@ -91,11 +96,11 @@ sealed partial class Endpoint {
         var body=new Map{{"model",Model},{"messages",messages},{"stream",true}};
         if(gem)body=new Map{{"system_instruction",new{parts=new[]{new{text=system}}}},{"contents",messages}};
         if(ant){body["system"]=system;body["max_tokens"]=Model.StartsWith("claude-3-",StringComparison.OrdinalIgnoreCase)?4096:8192;}
-        if(oll&&BaseAddress().IsLoopback){
+        if((oll||Protocol=="LM Studio")&&!CloudRelay&&BaseAddress().IsLoopback){
 #if FLOAT_TEST
             if(TestClient==null)
 #endif
-            await OllamaRuntime.Ensure(BaseAddress(),token);
+            await OllamaRuntime.Ensure(BaseAddress(),token,Protocol=="LM Studio");
         }
         ApplyLifetime(body);
         if(oll){body["options"]=schema==null?(object)new{num_ctx=k*1024}:new{num_ctx=k*1024,temperature=0,num_predict=2048};body["think"]=effort=="on";}

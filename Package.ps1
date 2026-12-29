@@ -7,7 +7,7 @@ try{
     Copy-Item src/浮点.exe,src/FloatingPoint.ico,src/native,src/reference,README.md,AGENTS.md $dir.FullName -Recurse
     Copy-Item src/lib/Notices.txt "$dir/Library-Notices.txt"
     Copy-Item src/web/dist/notices.txt "$dir/Web-Notices.txt"
-    $name='FloatingPoint-Desktop-2.2.0-win-x64.zip'
+    $name='FloatingPoint-Desktop-2.3.0-win-x64.zip'
     Compress-Archive "$dir/*" "dist/$name" -Force
     "$((Get-FileHash "dist/$name").Hash)  $name"|Set-Content dist/SHA256SUMS.txt -Encoding ascii
 }finally{Pop-Location}

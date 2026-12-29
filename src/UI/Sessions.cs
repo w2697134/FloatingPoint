@@ -34,7 +34,7 @@ partial class WinHelper
     readonly JavaScriptSerializer codec=new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue};
     void Record(Imported row){
         if(current==null)current=new Conversation{id=Guid.NewGuid().ToString(),windowK=windowK,model=model,effort=effort,thinking=effort!="off"};
-        current.rows.Add(row);WebAppend(row);current.time=DateTime.UtcNow;dirty=true;
+        current.rows.Add(row);RefreshConversation();current.time=DateTime.UtcNow;dirty=true;
         if(row.mine && String.IsNullOrEmpty(current.title) && !String.IsNullOrWhiteSpace(row.text)){
             string s=row.text.Trim().Replace('\r',' ').Replace('\n',' ');
             current.title=s.Length>40?s.Substring(0,Char.IsHighSurrogate(s[39])?39:40)+"…":s;
@@ -45,8 +45,11 @@ partial class WinHelper
         var last=current.rows[current.rows.Count-1];
         last.text=streaming.Text;last.incomplete=!complete;dirty=true;streaming=null;
         bool follow=scroll.ScrollableHeight-scroll.VerticalOffset<28;
-        WebUpdate(true);
-        if(!webReady&&messages.Children.Count>0)FormatMessage((Border)messages.Children[messages.Children.Count-1],false);
+        if(messages.Children.Count>0){
+            var row=(Border)messages.Children[messages.Children.Count-1];
+            FormatMessage(row,false);AddResult(row,last);
+        }
+        RefreshConversation();
         if(follow)scroll.ScrollToEnd();
         if(!complete)api.Restore(current.ContextRows());
     }
@@ -86,16 +89,14 @@ partial class WinHelper
     bool LeaveConversation(bool saveDraft=true,bool replacing=false){
         if(!CanSwitch()||!(saveDraft?SaveDraft():Checkpoint()))return false;
         StopTyping();ResetSession();current=null;streaming=null;dirty=false;
-        draftVersion++;documents.Clear();attached.Clear();expandedCards.Clear();DrawChips();if(!replacing)WebReset();messages.Children.Clear();box.Clear();pics.Clear();DrawTray();ShowProgress("");return true;
+        draftVersion++;documents.Clear();attached.Clear();expandedCards.Clear();DrawChips();if(!replacing)RefreshConversation();messages.Children.Clear();box.Clear();pics.Clear();DrawTray();ShowProgress("");return true;
     }
     void NewSession(){
         if(!LeaveConversation(replacing:true))return;
         windowK=DefaultWindowK;
-        nextDelta=DateTime.MinValue;
         Chat();
         scroll.ScrollToTop();
-        WebReset();
-        if(webReady)WaitForBlank(revision);
+        RefreshConversation();
         StartTyping();
     }
     void OpenConversation(string path){
@@ -125,7 +126,7 @@ partial class WinHelper
                 try{using(var ms=new MemoryStream(Convert.FromBase64String(img)))pics.Add(new Picture(Picture.Read(ms)));}catch{}
             }
         }finally{replaying=false;}
-        WebReset();
+        RefreshConversation();
         Chat();
     }
     async void History(){
@@ -215,11 +216,11 @@ partial class WinHelper {
         var group=(StackPanel)row.Child;var tools=(StackPanel)group.Children[1];
         if(mine){
             tools.Children.Insert(0,ChatTool("编辑并另开分支","M 1,11 L 2,7 L 9,0 L 12,3 L 5,10 Z M 7,2 L 10,5",()=>Branch(index,1),group));
-            return;
         }
         if(!error)tools.Children.Add(ChatTool("原文 / 排版","M 4,2 L 0,6 L 4,10 M 9,2 L 13,6 L 9,10 M 8,0 L 5,12",()=>{
-            if(pending==null)FormatMessage(row,group.Children.Count==3);
+            if(pending==null)FormatMessage(row,((Border)group.Children[0]).Child is RichTextBox);
         },group));
+        if(mine)return;
         tools.Children.Add(ChatTool("重新生成 · 保留原会话","M 11,5 A 5,5 0 1 0 10.5,9 M 11,1 L 11,5 L 7,5",()=>Branch(index,2),group));
         if(!error)tools.Children.Add(ChatTool("从这里分支","M 2,11 L 2,0 M 2,7 C 2,4 10,7 10,1 M 7,3 L 10,0 L 13,3",()=>Branch(index,0),group));
     }

@@ -7,11 +7,8 @@ $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $libs = @("WindowsBase","PresentationCore","PresentationFramework") | ForEach-Object { "/r:$fx\WPF\$_.dll" }
 $flags = @('/nologo','/optimize+','/codepage:65001','/platform:x64','/r:System.Xaml.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll','/r:System.Net.Http.dll','/r:System.Drawing.dll') + $libs
 $flags += @('/resource:reference/LOCAL.md,LOCAL.md','/resource:reference/CLOUD.md,CLOUD.md','/resource:lib\Notices.txt,Notices.txt','/r:System.Numerics.dll',"/r:$fx\netstandard.dll",'/resource:extract.py,extract.py')
-foreach($file in Get-ChildItem -LiteralPath lib -Filter *.dll){
+foreach($file in Get-ChildItem -LiteralPath lib -Filter *.dll | Where-Object Name -NotLike "Microsoft.Web.WebView2*"){
     $flags += @("/r:$($file.FullName)","/resource:$($file.FullName),lib.$($file.Name)")
-}
-foreach($file in Get-ChildItem -LiteralPath web\dist -File){
-    $flags += "/resource:$($file.FullName),chat.$($file.Name)"
 }
 $sources = @('App.cs') + @(Get-ChildItem -LiteralPath Core,Platform,Services,UI -File -Filter '*.cs' | Sort-Object FullName | Select-Object -ExpandProperty FullName)
 if($TestBuild) {

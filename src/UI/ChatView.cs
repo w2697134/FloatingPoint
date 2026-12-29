@@ -1,169 +1,140 @@
-﻿﻿using System;
-using System.IO;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
-using System.Reflection;
-using System.Threading.Tasks;
-using System.Collections.Generic;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
+using System.Windows.Media.Animation;
 
 partial class WinHelper {
+    // One WPF visual tree for the input, messages and empty state. No browser surface.
     readonly Grid conversationHost=new Grid{ClipToBounds=true};
-    bool webReady,webAttempted;
-    WebPane pane;
-    int revision,blankPending=-1;
-    async void WaitForBlank(int id){
-        blankPending=id;
-        pane.RevealMessages(false);
-        await Task.Delay(750);
-        if(quitting||!webReady||blankPending!=id||id!=revision)return;
-        blankPending=-1;
-        new RunLog().Add("新会话 · 页面未确认清屏","已切换至本地文本视图");
-        Fallback("reset timeout");
-    }
-    DateTime nextDelta;
-    string webFailure;
+    readonly TextBlock welcome=new TextBlock{
+        Text="有什么想问的？",HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+        FontSize=14,Opacity=.88,Margin=new Thickness(0,0,0,36),IsHitTestVisible=false,TextWrapping=TextWrapping.Wrap
+    };
+    readonly StackPanel timeline=new StackPanel();
+    readonly StackPanel waiting=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(10,0,0,9),Visibility=Visibility.Collapsed};
+    readonly TextBlock waitingLabel=new TextBlock{FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,0,0)};
     void MountConversation(DockPanel root){
         var parent=conversationHost.Parent as Panel;
         if(parent!=null)parent.Children.Remove(conversationHost);
-        if(scroll.Parent==null)conversationHost.Children.Add(scroll);
+        if(scroll.Parent==null){
+            timeline.Children.Add(messages);timeline.Children.Add(waiting);
+            scroll.Content=timeline;
+            conversationHost.Children.Add(scroll);conversationHost.Children.Add(welcome);
+            for(int n=0;n<3;n++){
+                var dot=new System.Windows.Shapes.Ellipse{Width=4,Height=4,Fill=ChatInk,Margin=new Thickness(0,0,4,0)};
+                waiting.Children.Add(dot);
+            }
+            waitingLabel.Foreground=ChatInk;waiting.Children.Add(waitingLabel);
+            waiting.IsVisibleChanged+=delegate{
+                for(int n=0;n<3;n++){
+                    var dot=waiting.Children[n];
+                    DoubleAnimation pulse=null;
+                    if(waiting.IsVisible&&SystemParameters.ClientAreaAnimation)
+                        pulse=new DoubleAnimation(.24,1,TimeSpan.FromMilliseconds(450)){
+                            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,BeginTime=TimeSpan.FromMilliseconds(110*n)};
+                    dot.BeginAnimation(UIElement.OpacityProperty,pulse);
+                }
+            };
+        }
+        welcome.Foreground=ChatInk;welcome.FontWeight=Weights[chatWeight];
         root.Children.Add(conversationHost);
-        if(!webAttempted){
-            webAttempted=true;
-            conversationHost.Loaded+=StartWeb;
+        RefreshConversation();
+    }
+    void RefreshConversation(){
+        bool empty=current==null||current.rows.Count==0;
+        welcome.Visibility=empty?Visibility.Visible:Visibility.Collapsed;
+        if(empty&&latest!=null)latest.Visibility=Visibility.Collapsed;
+        waitingLabel.Text=liveAction;
+        waiting.Visibility=!empty&&pending!=null?Visibility.Visible:Visibility.Collapsed;
+    }
+    void RefreshDisplay(){
+        if(!conversationHost.IsVisible)return;
+        conversationHost.InvalidateMeasure();
+        conversationHost.InvalidateVisual();
+        RefreshConversation();
+    }
+    // Preserve the full original text for copying. Fold only the visual representation.
+    UIElement Disclosure(string title,Func<UIElement> build){
+        var stack=new StackPanel();
+        Border head=null;
+        var area=new Border{Margin=new Thickness(7,2,0,6),Padding=new Thickness(7,0,0,0),
+            BorderBrush=Hairline,BorderThickness=new Thickness(1,0,0,0),Visibility=Visibility.Collapsed};
+        head=Button("›  "+title,()=>{
+            bool show=area.Visibility!=Visibility.Visible;
+            if(show&&area.Child==null)area.Child=build();
+            area.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            ((TextBlock)head.Child).Text=(show?"⌄  ":"›  ")+title;
+        });
+        head.Height=25;head.Padding=new Thickness(1,0,1,0);head.HorizontalAlignment=HorizontalAlignment.Left;
+        var caption=(TextBlock)head.Child;
+        caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;
+        caption.FontSize=12;caption.Foreground=ChatInk;head.ToolTip=title;
+        stack.Children.Add(head);stack.Children.Add(area);
+        return stack;
+    }
+    UIElement TextDetail(string value,bool source=false){
+        var text=Label(String.IsNullOrEmpty(value)?"（空）":value,12);
+        text.Foreground=ChatInk;text.TextWrapping=TextWrapping.Wrap;
+        text.Margin=new Thickness(1,2,1,5);
+        if(source)text.FontFamily=new FontFamily("Consolas, Microsoft YaHei UI");
+        var group=new StackPanel();
+        var copy=CopyAction(false,null,()=>Clipboard.SetText(value??""),group);
+        copy.HorizontalAlignment=HorizontalAlignment.Left;
+        group.Children.Add(text);group.Children.Add(copy);
+        return group;
+    }
+    UIElement AttachmentView(Imported message){
+        var panel=new StackPanel();
+        string text=message.text??"";
+        int end=text.Length;
+        var parts=message.voices;
+        for(int n=parts.Length-1;n>=0;n--){
+            var item=parts[n];
+            if(item==null||item.length<0||item.length>end)return TextDetail(text);
+            string part=text.Substring(end-item.length,item.length);
+            end-=item.length;
+            if(end>0&&text[end-1]=='\n')end--;
+            if(end>0&&text[end-1]=='\r')end--;
+            string name=item.title??"附件";
+            if(item.document&&part.StartsWith(name+"\n",StringComparison.Ordinal))part=part.Substring(name.Length+1);
+            panel.Children.Insert(0,Disclosure(name,()=>TextDetail(part)));
         }
-        if(webReady)WebTheme();
+        if(end>0)panel.Children.Add(TextDetail(text.Substring(0,end)));
+        return panel;
     }
-    async void StartWeb(object sender,RoutedEventArgs ev){
-        conversationHost.Loaded-=StartWeb;
-        try{pane=new WebPane(this);await pane.Start();}
-        catch(Exception ex){Fallback(ex.GetBaseException().Message);}
-    }
-    void Fallback(string reason){
-        webFailure=reason;webReady=false;
-        if(pane!=null)pane.Hide();
-        scroll.Visibility=Visibility.Visible;
-        scroll.ScrollToEnd();
-    }
-    static string CssInk(SolidColorBrush brush){
-        var c=brush.Color;return String.Format("#{0:X2}{1:X2}{2:X2}{3:X2}",c.R,c.G,c.B,c.A);
-    }
-    void SendPage(object data){
-        if(!webReady)return;
-        try{pane.Post(codec.Serialize(data));}catch(Exception e){Fallback(e.Message);}
-    }
-    void WebTheme(){
-        SendPage(new{op="theme",id=revision,action=liveAction,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=streaming!=null});
-    }
-    void WebReset(){
-        blankPending=-1;
-        revision++;
-        if(webReady)pane.RevealMessages(true);
-        if(!webReady)return;
-        if(streaming!=null&&current!=null&&current.rows.Count>0)current.rows[current.rows.Count-1].text=streaming.Text;
-        SendPage(new{op="reset",id=revision,action=liveAction,rows=current==null?new List<Imported>():current.rows,bubble=Curve(5,13,21,1.6),ink=CssInk(ChatInk),ui=CssInk(SystemInk),weight=Weights[chatWeight].ToOpenTypeWeight(),sysWeight=Weights[systemWeight].ToOpenTypeWeight(),busy=pending!=null,live=streaming!=null});
-    }
-    void WebAppend(Imported row){
-        if(blankPending==revision){blankPending=-1;if(webReady)pane.RevealMessages(true);}
-        if(!replaying)SendPage(new{op="append",id=revision,row=row,busy=pending!=null,live=startingStream});
-    }
-    void WebUpdate(bool finished){
-        if(!webReady||current==null||current.rows.Count==0)return;
-        if(!finished&&DateTime.UtcNow<nextDelta)return;
-        nextDelta=DateTime.UtcNow.AddMilliseconds(85);
-        var row=current.rows[current.rows.Count-1];
-        if(streaming!=null)row.text=streaming.Text;
-        SendPage(new{op="update",id=revision,index=current.rows.Count-1,row=row,busy=pending!=null,live=!finished});
-    }
-    public class ViewEvent{public string op{get;set;}public int generation{get;set;}public int index{get;set;}public string text{get;set;}}
-    void Receive(string json){
-        if(json.Length>2500000)return;
-        var e=codec.Deserialize<ViewEvent>(json);
-        if(e==null)return;
-        if(e.op=="cleared"){
-            if(e.generation==revision&&blankPending==revision){blankPending=-1;pane.RevealMessages(true);}
-            return;
+    void AddResult(Border row,Imported message){
+        if(message==null||message.mine)return;
+        var group=(StackPanel)row.Child;
+        if(message.incomplete){
+            var interrupted=Label("未完成",12);interrupted.Margin=new Thickness(10,0,0,3);
+            group.Children.Insert(1,interrupted);
         }
-        if(e.op=="ready"){
-            webReady=true;scroll.Visibility=Visibility.Collapsed;
-            if(latest!=null)latest.Visibility=Visibility.Collapsed;
-            WebReset();return;
-        }
-        if(!webReady||e.generation!=revision||menu)return;
-        if(e.op=="blur"){CloseCapacity();StopTyping();return;}
-        if(e.op=="selection"){if(!String.IsNullOrEmpty(e.text))Clipboard.SetText(e.text);return;}
-        if(current==null||e.index<0||e.index>=current.rows.Count)return;
-        var item=current.rows[e.index];
-        if(e.op=="copy"){
-            if(item.image!=null)Clipboard.SetImage(Picture.Read(new MemoryStream(Convert.FromBase64String(item.image))));
-            else if(!String.IsNullOrEmpty(item.text))Clipboard.SetText(item.text);
-            return;
-        }
-        if(pending!=null)return;
-        if(e.op=="branch"&&!item.mine&&!item.error)Branch(e.index,0);
-        if(e.op=="edit"&&item.mine)Branch(e.index,1);
-        if(e.op=="retry"&&!item.mine)Branch(e.index,2);
-    }
-    sealed class WebPane:IDisposable{
-        const string Origin="https://chat.invalid/";
-        const string Home=Origin+"index.html";
-        readonly WinHelper host;
-        readonly WebView2CompositionControl view; readonly Grid surface=new Grid{Opacity=0,IsHitTestVisible=false};
-        internal WebPane(WinHelper owner){
-            host=owner;
-            view=new WebView2CompositionControl{MinWidth=8,MinHeight=8,DefaultBackgroundColor=System.Drawing.Color.Transparent,Focusable=false,IsTabStop=false};
-            surface.Children.Add(view);host.conversationHost.Children.Add(surface);
-        }
-        internal async Task Start(){
-            CoreWebView2Environment.SetLoaderDllFolderPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"native"));
-            var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(host.folder,"ChatRuntime"));
-            await view.EnsureCoreWebView2Async(env);
-            var core=view.CoreWebView2;
-            var cfg=core.Settings;
-            cfg.AreDefaultContextMenusEnabled=false;cfg.AreDevToolsEnabled=false;
-            cfg.AreHostObjectsAllowed=false;cfg.AreBrowserAcceleratorKeysEnabled=false;
-            cfg.IsZoomControlEnabled=false;cfg.IsStatusBarEnabled=false;cfg.AreDefaultScriptDialogsEnabled=false;
-            view.AllowExternalDrop=false;
-            core.NavigationStarting+=(sender,e)=>{if(e.Uri!=Home)e.Cancel=true;};
-            core.NewWindowRequested+=(sender,e)=>e.Handled=true;
-            core.PermissionRequested+=(sender,e)=>e.State=CoreWebView2PermissionState.Deny;
-            core.DownloadStarting+=(sender,e)=>e.Cancel=true;
-            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested+=(sender,e)=>{
-                string url=e.Request.Uri;
-                string file=url.StartsWith(Origin,StringComparison.Ordinal)?url.Substring(Origin.Length):"";
-                string mime=file=="index.html"?"text/html":file=="app.js"?"application/javascript":file=="app.css"?"text/css":null;
-                if(mime==null){e.Response=env.CreateWebResourceResponse(new MemoryStream(),403,"Forbidden","");return;}
-                var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("chat."+file);
-                e.Response=env.CreateWebResourceResponse(stream,200,"OK","Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
-            };
-            core.WebMessageReceived+=(sender,e)=>{
-                if(e.Source!=Home)return;
-                string packet=e.WebMessageAsJson;
-                host.Dispatcher.BeginInvoke(new Action(()=>{
-                    try{if(host.quitting)return;host.Receive(packet);if(host.webReady&&host.blankPending<0){view.Visibility=Visibility.Visible;RevealMessages(true);}}
-                    catch(Exception ex){host.webFailure=ex.Message;}
-                }));
-            };
-            core.ProcessFailed+=(sender,e)=>host.Dispatcher.BeginInvoke(new Action(()=>host.Fallback(e.ProcessFailedKind.ToString())));
-            core.Navigate(Home);
-            await Task.Delay(10000);
-            if(!host.webReady&&host.webFailure==null)host.Fallback("renderer timeout");
-        }
-        internal void Post(string data){view.CoreWebView2.PostWebMessageAsJson(data);}
-
-#if FLOAT_TEST
-        internal Task<string> Inspect(string script){return view.CoreWebView2.ExecuteScriptAsync(script);}
-        internal Task Capture(Stream f){return view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);}
-#endif
-        internal void RevealMessages(bool visible){
-            surface.Opacity=visible?1:0;surface.IsHitTestVisible=visible;
-        }
-        internal void Hide(){view.Visibility=Visibility.Collapsed;}
-        public void Dispose(){view.Dispose();}
+        if(String.IsNullOrWhiteSpace(message.verification))return;
+        var trials=message.trials;
+        UIElement detail=trials==null||trials.Count==0?(UIElement)Label(message.verification,12):Disclosure(message.verification,()=>{
+            var panel=new StackPanel();int round=0;
+            foreach(var trial in trials){
+                if(trial==null)continue;
+                var t=trial;
+                var heading=Label("第 "+(++round)+" 轮 · "+t.lang,12,Ink,true);heading.Foreground=ChatInk;
+                panel.Children.Add(heading);
+                panel.Children.Add(Disclosure("送测源码",()=>TextDetail(t.source,true)));
+                if(t.samples==null||t.samples.Length==0)panel.Children.Add(Label("未运行样例",12));
+                else for(int i=0;i<t.samples.Length;i++){
+                    var pair=t.samples[i];if(pair==null||pair.Length<2)continue;
+                    int done=t.actual==null?0:t.actual.Length;
+                    string actual=i<done?t.actual[i]:i==done?t.partial:null;
+                    string state=i>=done?(i==done&&!String.IsNullOrEmpty(t.error)?"运行异常":"未运行"):
+                        (actual??"").Replace("\r\n","\n").TrimEnd('\n')==(pair[1]??"").Replace("\r\n","\n").TrimEnd('\n')?"通过":"不匹配";
+                    string content="输入\n"+(pair[0]==""?"（空）":pair[0])+"\n预期输出\n"+pair[1]+"\n实际输出\n"+(actual??"未运行");
+                    panel.Children.Add(Disclosure("样例 "+(i+1)+" · "+state,()=>TextDetail(content,true)));
+                }
+                if(!String.IsNullOrEmpty(t.error))panel.Children.Add(TextDetail(t.error,true));
+                if(!String.IsNullOrEmpty(t.review))panel.Children.Add(TextDetail(t.review));
+            }
+            return panel;
+        });
+        group.Children.Insert(1,new Border{Child=detail,Margin=new Thickness(9,0,4,3)});
     }
 }
-

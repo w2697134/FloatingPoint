@@ -99,7 +99,7 @@ partial class WinHelper {
         if((current!=null||CustomModel)&&!LeaveConversation(false))return;
         Connection.Activate(profile,id);model=Connection.ActiveId;
         effort="off";
-        DrawSelectors();Refresh();WebTheme();StartTyping();
+        DrawSelectors();Refresh();RefreshConversation();StartTyping();
     }
     Border Options(bool models){
         var list=new StackPanel{Width=models?235:108};

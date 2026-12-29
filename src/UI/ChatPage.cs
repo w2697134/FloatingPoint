@@ -113,7 +113,7 @@ partial class WinHelper {
         jump.ToolTip="回到最新消息";jump.HorizontalAlignment=HorizontalAlignment.Right;
         jump.Visibility=Visibility.Collapsed;latest=jump;
         Add(root,jump,Dock.Bottom);
-        scroll.Content=messages;scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Hidden;
+        scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Hidden;
         scroll.Focusable=false;scroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
         MountConversation(root);
         chatPageRoot=root;chatPages=new Grid{ClipToBounds=true};chatPages.Children.Add(root);
@@ -139,7 +139,10 @@ partial class WinHelper {
         double width=Math.Floor((panel.Width-40)*.84);
         if(width!=lastBubbleWidth){
             lastBubbleWidth=width;
-            foreach(Border b in messages.Children)b.MaxWidth=width;
+            foreach(Border b in messages.Children){
+                var text=b.Tag as TextBox;
+                b.MaxWidth=text!=null&&text.Tag is bool&&!(bool)text.Tag?Math.Max(100,panel.Width-45):width;
+            }
         }
         if(typing)Dispatcher.BeginInvoke(new Action(PlaceCaret),DispatcherPriority.Loaded);
     }

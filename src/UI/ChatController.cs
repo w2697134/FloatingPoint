@@ -22,8 +22,7 @@ partial class WinHelper {
     void UpdateAction(string value){
         if(pending==null||liveAction==value)return;
         liveAction=value;
-        WebTheme();
-        if(!webReady)ShowProgress(value);
+        RefreshConversation();
     }
     void ShowProgress(string text)
     {
@@ -38,22 +37,14 @@ partial class WinHelper {
     }
     void Append(string delta){
         if(streaming==null){
-            nextPaint=DateTime.UtcNow.AddMilliseconds(240);
             startingStream=true;
             try{AddMessage(delta,false);}finally{startingStream=false;}
             streaming=(TextBox)((Border)messages.Children[messages.Children.Count-1]).Tag;
         }else{
             bool bottom=scroll.ScrollableHeight-scroll.VerticalOffset<24;
             streaming.AppendText(delta);
-            if(!webReady&&DateTime.UtcNow>=nextPaint&&Mouse.Captured==null&&bottom){
-                int n=streaming.Text.Length;
-                var last=(Border)messages.Children[messages.Children.Count-1];
-                FormatMessage(last,n>12000);
-                nextPaint=DateTime.UtcNow.AddMilliseconds(n>12000?60000:n>4000?850:280);
-            }
             if(bottom)scroll.ScrollToEnd();
         }
-        WebUpdate(false);
     }
     async void Submit()
     {
@@ -105,7 +96,7 @@ partial class WinHelper {
             };
         }
         bool received=false;
-        WebTheme();
+        RefreshConversation();
         string resultState="完成";
         try{
             PaintMeter();
@@ -134,7 +125,7 @@ partial class WinHelper {
             FinishStream(false);AddMessage(msg,false,true);
         }finally{
             api.Measure=null;api.Progress=null;liveAction="";
-            pending.Dispose();pending=null;FinishStream(received);Refresh();WebTheme();
+            pending.Dispose();pending=null;FinishStream(received);Refresh();RefreshConversation();
             if(Checkpoint())PaintMeter(resultState);else meter=null;
         }
     }

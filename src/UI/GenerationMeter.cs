@@ -69,7 +69,6 @@ partial class WinHelper {
         if(meter==null)return;
         string detail;
         string line=meter.Status(state,api.GeneratedCount,api.EvalSeconds,out detail);
-        if(state==null&&!webReady&&api.CheckStage!=null)line=api.CheckStage;
         ShowProgress(line);
         if(progress!=null)progress.ToolTip=detail;
         if(state==null)return;

@@ -17,8 +17,8 @@ using Screen = System.Windows.Forms.Screen;
 using CursorPos = System.Windows.Forms.Cursor;
 using Path = System.IO.Path;
 
-[assembly: AssemblyVersion("2.3.1.0")]
-[assembly: AssemblyFileVersion("2.3.1.0")]
+[assembly: AssemblyVersion("2.3.2.0")]
+[assembly: AssemblyFileVersion("2.3.2.0")]
 [assembly: AssemblyTitle("浮点")]
 [assembly: AssemblyProduct("浮点")]
 [assembly: AssemblyDescription("桌面悬浮对话工具")]
@@ -75,8 +75,16 @@ class FloatWindow : Window
             var device=HwndSource.FromHwnd(hwnd).CompositionTarget.TransformToDevice;
             var origin=device.Transform(rect.TopLeft);
             var extent=device.Transform(new Vector(rect.Width,rect.Height));
-            if(SetWindowPos(hwnd,IntPtr.Zero,(int)Math.Round(origin.X),(int)Math.Round(origin.Y),
-                (int)Math.Round(extent.X),(int)Math.Round(extent.Y),0x0014))return;
+            int x=(int)Math.Round(origin.X),y=(int)Math.Round(origin.Y);
+            int width=(int)Math.Round(extent.X),height=(int)Math.Round(extent.Y);
+            RECT actual;
+            uint flags=0x0014;
+            if(GetWindowRect(hwnd,out actual)){
+                if(actual.left==x&&actual.top==y)flags|=2;
+                if(actual.right-actual.left==width&&actual.bottom-actual.top==height)flags|=1;
+                if((flags&3)==3)return;
+            }
+            if(SetWindowPos(hwnd,IntPtr.Zero,x,y,width,height,flags))return;
         }
         Width=rect.Width;Height=rect.Height;Left=rect.Left;Top=rect.Top;
     }
@@ -117,7 +125,14 @@ partial class WinHelper : Application
     double chatWidth=336,chatHeight=500;
     Point? chatPosition;
     readonly FloatWindow panel=new FloatWindow("浮点 · 对话",336,500);
-    public WinHelper(){panel.KeepAbove=pet;}
+    public WinHelper(){
+        panel.KeepAbove=pet;
+        // The small transparent chat window and its input share one CPU-rendered target.
+        panel.SourceInitialized+=delegate{
+            var src=HwndSource.FromHwnd(new WindowInteropHelper(panel).Handle);
+            if(src!=null&&src.CompositionTarget!=null)src.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;
+        };
+    }
     readonly LocalChat api=new LocalChat();
     string model="",effort="off";
     bool CustomModel {get{return Connection.IsCustom(model);}}
@@ -139,7 +154,6 @@ partial class WinHelper : Application
 
     TextBox streaming;
     bool startingStream;
-    DateTime nextPaint;
 
 
 #if FLOAT_TEST
@@ -274,7 +288,7 @@ partial class WinHelper : Application
         pet.MouseRightButtonUp+=delegate { if(panel.IsVisible&&menu&&panel.Content==menuShell&&menuShell!=null&&activeMenu==toolboxHome)HidePanel();else Menu(); };
         launch.Current=LaunchCard.Stage.Input;
         BuildInput();ApplyColors();EnablePictures();
-        scroll.ScrollChanged+=delegate{if(!webReady&&latest!=null)latest.Visibility=scroll.ScrollableHeight-scroll.VerticalOffset>70?Visibility.Visible:Visibility.Collapsed;};
+        scroll.ScrollChanged+=delegate{if(latest!=null)latest.Visibility=scroll.ScrollableHeight-scroll.VerticalOffset>70?Visibility.Visible:Visibility.Collapsed;};
         scroll.PreviewMouseWheel+=(o,ev)=>{scroll.ScrollToVerticalOffset(scroll.VerticalOffset-ev.Delta*.55);ev.Handled=true;};
         beat.Interval=TimeSpan.FromMilliseconds(75);beat.Tick+=Animate;beat.Start();
         launch.Current=LaunchCard.Stage.Drawing;
@@ -283,6 +297,7 @@ partial class WinHelper : Application
         Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>PetDrawn(null,EventArgs.Empty)));
         Restore(e.Args);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
+        Microsoft.Win32.SystemEvents.PowerModeChanged+=PowerChanged;
 #endif
     }
     void PetDrawn(object sender,EventArgs args){
@@ -310,7 +325,17 @@ partial class WinHelper : Application
         pet.LocationChanged-=CancelLanding;pet.IsVisibleChanged-=PetVisibilityChanged;
         dot.Visibility=Visibility.Visible;
     }
-    void DisplayChanged(object sender,EventArgs args){Dispatcher.BeginInvoke(new Action(()=>{FitClip();Clamp();Place();PositionVoice();}));}
+    void PowerChanged(object sender,Microsoft.Win32.PowerModeChangedEventArgs args){
+        if(args.Mode==Microsoft.Win32.PowerModes.Resume)DisplayChanged(sender,args);
+    }
+    void DisplayChanged(object sender,EventArgs args){
+        if(quitting)return;
+        Dispatcher.BeginInvoke(new Action(()=>{
+            if(quitting)return;
+            FitClip();Clamp();Place();PositionVoice();
+            if(conversationHost.IsVisible)RefreshDisplay();
+        }));
+    }
     void CheckOverlays(){
         Privacy.Recheck();
         foreach(Window w in Windows){
@@ -325,8 +350,7 @@ partial class WinHelper : Application
         if(ticks%24==0){CheckOverlays();SyncTypeShortcut();}
         WatchFocus();VoiceTick();
         if(pending!=null&&meter!=null&&meter.Due())PaintMeter();
-        if(!webReady&&pending!=null&&streaming==null&&progress!=null)
-            progress.Text=activity+"  "+new[]{"·  ","·· ","···"}[(ticks/4)%3];
+
 
     }
     void PetClick(bool twice){
@@ -392,7 +416,8 @@ partial class WinHelper : Application
     {
 #if !FLOAT_TEST
         if(pending!=null)pending.Cancel();LocalCompiler.StopAll();
-        CloseVoice();if(pane!=null)pane.Dispose();
+        Microsoft.Win32.SystemEvents.PowerModeChanged-=PowerChanged;
+        CloseVoice();
         EndTypeService();SaveDraft();CleanupTray();beat.Stop();keys.Stop();ResetSession();Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;
 #endif
         Privacy.Stop();pinyin.Dispose();

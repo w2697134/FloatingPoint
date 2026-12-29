@@ -82,7 +82,7 @@ partial class WinHelper {
             var p=new Paragraph{Margin=new Thickness(0,1,0,6),LineHeight=22};
             var code=part as CodeBlock;var heading=part as HeadingBlock;
             var leaf=part as LeafBlock;var list=part as ListBlock;
-            if(part is MathBlock)Formula(p.Inlines,code.Lines.ToString(),ink);
+            if(part is MathBlock){p.TextAlignment=TextAlignment.Center;Formula(p.Inlines,code.Lines.ToString(),ink);}
             else if(code!=null){
                 string raw=code.Lines.ToString().TrimEnd('\r','\n');
                 var fenced=part as FencedCodeBlock;
@@ -156,6 +156,7 @@ partial class WinHelper {
         doc.SetBinding(FlowDocument.ForegroundProperty,new System.Windows.Data.Binding("Foreground"){Source=source});
         string md=NormalizeMath(source.Text);
         AddBlocks(doc.Blocks,Markdown.Parse(md,Syntax.Pipeline),source.Foreground);
+        if(doc.Blocks.Count==0)doc.Blocks.Add(new Paragraph(new Run(source.Text)));
         var rich=new RichTextBox(doc){IsReadOnly=true,IsDocumentEnabled=true,Focusable=false,IsTabStop=false,ContextMenu=null,
             BorderThickness=new Thickness(0),Padding=new Thickness(0),Background=Brushes.Transparent,IsInactiveSelectionHighlightEnabled=true,
             SelectionBrush=ColorOf("#888888"),SelectionOpacity=.42,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,
@@ -189,17 +190,20 @@ partial class WinHelper {
         return rich;
     }
     void FormatMessage(Border row,bool raw){
-        var text=row.Tag as TextBox;if(text==null||!(text.Tag is bool)||(bool)text.Tag)return;
-        var group=(StackPanel)row.Child;
-        var plain=(Border)group.Children[0];
-        if(group.Children.Count>2)group.Children.RemoveAt(1);
-        plain.Visibility=Visibility.Visible;
-        if(raw||text.Text.Length>100000)return;
-        try{
-            var rich=RichMessage(text);
-            var wrap=new Border{Child=rich,Background=Brushes.Transparent,Padding=new Thickness(9,5,9,0)};
-            group.Children.Insert(1,wrap);plain.Visibility=Visibility.Collapsed;
-        }catch(Exception){plain.Visibility=Visibility.Visible;}
+        var text=row.Tag as TextBox;if(text==null||!(text.Tag is bool))return;
+        var bubble=(Border)((StackPanel)row.Child).Children[0];
+        int i=messages.Children.IndexOf(row);
+        var record=current!=null&&i>=0&&i<current.rows.Count?current.rows[i]:null;
+        if(raw||text.Text.Length>100000){bubble.Child=text;return;}
+        if(record!=null&&record.voices!=null&&record.voices.Length>0){
+            bubble.Child=AttachmentView(record);return;
+        }
+        // Plain text stays in its original native control. Swap a single message atomically.
+        if(!Regex.IsMatch(text.Text,@"[\\$*#~|_\x60<>]|\n|^\s*(?:- |\d+\. )")){bubble.Child=text;return;}
+        try{bubble.Child=RichMessage(text);}
+        catch(Exception ex){
+            bubble.Child=text;
+            new RunLog().Failure("消息排版",ex);
+        }
     }
 }
-

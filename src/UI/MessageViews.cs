@@ -80,13 +80,14 @@ partial class WinHelper {
             Foreground=error?SystemInk:ChatInk,FontWeight=Weights[error?systemWeight:chatWeight],SelectionBrush=ColorOf(mine?"#999999":"#A8A8A8"),
             SelectionOpacity=.55,Cursor=Cursors.IBeam};
         if(!error)t.Tag=mine;
-        var bubble=new Border{Child=t,Background=mine?UserTint():Brushes.Transparent,MaxWidth=250,
+        var bubble=new Border{Child=t,Background=mine?UserTint():Brushes.Transparent,MaxWidth=Double.PositiveInfinity,
             Padding=mine?new Thickness(12,7,12,7):new Thickness(10,5,10,0),CornerRadius=new CornerRadius(15),
             BorderBrush=Brushes.Transparent,BorderThickness=new Thickness(1),
             HorizontalAlignment=mine?HorizontalAlignment.Right:HorizontalAlignment.Left,Margin=new Thickness(0,0,3,7)};
         int anchor=0,clicks=0;
         Point down=new Point();
         bubble.PreviewMouseLeftButtonDown+=(o,e)=>{
+            if(bubble.Child!=t)return;
             e.Handled=true;
             foreach(Border b in messages.Children)if(b.Tag is TextBox)((TextBox)b.Tag).Select(0,0);
             clicks=e.ClickCount;down=e.GetPosition(t);anchor=CharAt(t,down);bubble.CaptureMouse();
@@ -105,11 +106,14 @@ partial class WinHelper {
             if((e.GetPosition(t)-down).Length<3||t.SelectionLength==0){if(clicks<2)return;t.SelectAll();}
             CopySelection(t);
         };
-        bubble.PreviewMouseRightButtonUp+=(o,e)=>{e.Handled=true;if(t.SelectionLength==0)t.SelectAll();CopySelection(t);};
+        bubble.PreviewMouseRightButtonUp+=(o,e)=>{if(bubble.Child!=t)return;e.Handled=true;if(t.SelectionLength==0)t.SelectAll();CopySelection(t);};
         var row=MessageRow(bubble,mine,t,()=>Clipboard.SetText(t.Text));
         messages.Children.Add(row);
         AddChatTools(row,mine,error,messages.Children.Count-1);
-        if(!webReady&&!startingStream&&!mine&&!error)FormatMessage(row,false);
+        row.MaxWidth=mine?Math.Max(90,(panel.Width-40)*.84):Math.Max(100,panel.Width-45);
+        if(!startingStream&&!error)FormatMessage(row,false);
+        if(replaying&&current!=null&&messages.Children.Count<=current.rows.Count)
+            AddResult(row,current.rows[messages.Children.Count-1]);
         if(replaying)return;
         Refresh();scroll.ScrollToEnd();
     }

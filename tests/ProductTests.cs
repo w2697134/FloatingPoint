@@ -288,9 +288,9 @@ partial class WinHelper{
             bool rendered=false;
             for(int i=0;i<30&&!rendered;i++){
                 await Task.Delay(100);
-                rendered=await pane.Inspect("document.querySelectorAll('article').length===2 && document.querySelector('article:last-of-type').innerText.includes('OK')")=="true";
+                rendered=messages.Children.Count==2&&Payload(1).IsVisible&&PaintedPixels()>0;
             }
-            Check(rendered,"real reply visible in WebView");
+            Check(rendered,"real reply visible in WPF");
             Console.WriteLine("Real UI submission, model reply, persisted and rendered OK");
             string path=Store.FileFor(current.id);
             NewSession();await Task.Delay(250);
@@ -593,11 +593,133 @@ partial class WinHelper{
         draftVersion++;await read;
         Check(documents.Count==0&&!importing,"discard old import");
     }
+    async Task NativeSubmit(){
+        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        listener.Start();
+        var modelConfig=new Endpoint{Protocol="OpenAI",Url="http://"+listener.LocalEndpoint+"/v1",Model="local-render-test"};
+        var release=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try{
+            Connection.StoreProfile(modelConfig,null);model=Connection.ActiveId;
+            var response=Task.Run(async delegate{
+                using(var socket=await listener.AcceptTcpClientAsync())
+                using(var stream=socket.GetStream()){
+                    var request=new List<byte>();
+                    while(request.Count<16384){
+                        var c=stream.ReadByte();if(c<0)return;
+                        request.Add((byte)c);
+                        if(request.Count>=4&&request.Skip(request.Count-4).SequenceEqual(new byte[]{13,10,13,10}))break;
+                    }
+                    int length=0;
+                    foreach(string h in System.Text.Encoding.ASCII.GetString(request.ToArray()).Split('\n'))
+                        if(h.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=int.Parse(h.Split(':')[1]);
+                    var buf=new byte[4096];while(length>0){int n=stream.Read(buf,0,Math.Min(length,buf.Length));if(n<=0)return;length-=n;}
+                    await release.Task;
+                    var data=System.Text.Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"rendered reply\"}}]}\n\ndata: [DONE]\n\n");
+                    await stream.WriteAsync(data,0,data.Length);
+                }
+            });
+
+            box.Text="can you see this";Submit();
+            await Task.Delay(160);panel.UpdateLayout();
+            Check(pending!=null&&box.Text==""&&scroll.IsVisible,"sent text stays visible");
+            Check(messages.Children.Count==1&&((TextBox)((Border)messages.Children[0]).Tag).Text=="can you see this","sent message visible");
+            Check(progress.IsVisible&&progress.Text.Length>0,"activity visible in native view");
+            Snapshot("surface-sending");
+            release.TrySetResult(true);
+            for(int i=0;i<60&&pending!=null;i++)await Task.Delay(50);
+            Check(response.IsCompleted&&pending==null&&messages.Children.Count==2,"reply arrived");
+            Check(scroll.IsVisible&&((TextBox)((Border)messages.Children[1]).Tag).Text=="rendered reply","reply visible without compositor");
+            Snapshot("surface-reply");
+            Check(PaintedPixels()>0&&Payload(1).IsVisible,"reply painted in window");
+            Console.WriteLine("Native submission, user text, progress and reply OK");
+        }finally{
+            release.TrySetResult(true);listener.Stop();
+            if(Connection.Groups.Contains(modelConfig))Connection.Remove(modelConfig);
+            model=Connection.ActiveId;
+        }
+    }
+    UIElement Payload(int i){
+        var row=(Border)messages.Children[i];
+        return ((Border)((StackPanel)row.Child).Children[0]).Child;
+    }
+    static int MathPaths(RichTextBox rich){
+        if(rich==null)return 0;
+        int count=0;
+        var dir=System.Windows.Documents.LogicalDirection.Forward;
+        for(var pos=rich.Document.ContentStart;pos!=null;pos=pos.GetNextContextPosition(dir)){
+            if(pos.GetAdjacentElement(dir) is System.Windows.Shapes.Path)count++;
+        }
+        return count;
+    }
+    int PaintedPixels(){
+        panel.UpdateLayout();
+        int w=(int)conversationHost.ActualWidth,h=(int)conversationHost.ActualHeight;
+        if(w<1||h<1)return -1;
+        var bitmap=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(conversationHost);
+        var pixels=new int[w*h];bitmap.CopyPixels(pixels,w*4,0);
+        return pixels.Count(x=>((uint)x>>24)>32);
+    }
+    async Task RenderChecks(){
+        Chat();NewSession();StopTyping();await Task.Delay(270);
+        var composition=HwndSource.FromHwnd(new WindowInteropHelper(panel).Handle).CompositionTarget;
+        Check(composition.RenderMode==RenderMode.SoftwareOnly,"chat target uses WPF software rendering");
+        Check(!System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames().Any(x=>x.Contains("WebView2")||x.StartsWith("chat.")),"single renderer");
+        Check(welcome.IsVisible&&PaintedPixels()>0,"empty chat paints");
+        for(int i=0;i<5;i++){
+            HidePanel();await Task.Delay(25);Chat();await Task.Delay(50);
+            Check(welcome.IsVisible&&PaintedPixels()>0,"reopen empty "+i);
+        }
+        await NativeSubmit();
+        NewSession();StopTyping();await Task.Delay(150);
+        AddMessage("test",true);Append("first");Append(" second");FinishStream();
+        var note=current.id;
+        for(int i=0;i<12;i++){
+            panel.FitTo(new Rect(-11000,-11000,310+5*i,480+3*i));
+            await Task.Delay(32);
+            Check(PaintedPixels()>0&&messages.Children.Count==2,"resize "+i);
+        }
+        DisplayChanged(null,EventArgs.Empty);await Task.Delay(260);
+        for(int i=0;i<4;i++){
+            Menu();Chat();VoicePage();await Task.Delay(230);Chat();await Task.Delay(240);
+            Check(current.id==note&&messages.Children.Count==2&&PaintedPixels()>0,"same conversation "+i);
+        }
+        NewSession();StopTyping();
+        AddMessage("example",true);
+        Append("**bold**\n\n- $x^2$\n- a\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```java\nclass Main {}\n```");
+        var answer=current.rows[1];answer.verification="1 sample";
+        answer.trials=new List<CodeCheck.Trial>{new CodeCheck.Trial{lang="java",source="class Main {}",samples=new[]{new[]{"2","4"}},actual=new[]{"4"}}};
+        FinishStream();await Task.Delay(150);
+        var rich=Payload(1) as RichTextBox;
+        Check(rich!=null&&MathPaths(rich)==1,"inline math in list");
+        Check(rich.Document.Blocks.OfType<System.Windows.Documents.Table>().Any(),"markdown table");
+        Check(((StackPanel)((Border)messages.Children[1]).Child).Children.Count==3,"verification details");
+        FormatMessage((Border)messages.Children[1],true);
+        Check(Payload(1) is TextBox&&((TextBox)Payload(1)).Text==answer.text,"raw toggle");
+        FormatMessage((Border)messages.Children[1],false);
+        Check(Payload(1) is RichTextBox&&PaintedPixels()>0,"rich toggle");
+        Snapshot("native-rich");
+        NewSession();StopTyping();
+        for(int i=0;i<10;i++)Append(new string('x',1600)+"\n");
+        FinishStream();await Task.Delay(100);
+        Check(messages.Children.Count==1&&current.rows[0].text.Length==16010&&PaintedPixels()>0,"long answer");
+        NewSession();StopTyping();await Task.Delay(100);
+        Check(welcome.IsVisible&&messages.Children.Count==0&&PaintedPixels()>0,"new conversation visible");
+        Console.WriteLine("Native frames OK: empty, resize, reopen, long text, math, table, code and result details");
+    }
     async void RunProductTests(){
         int status=1;
         try{
             Console.WriteLine("test data "+folder);
             Directory.CreateDirectory(folder);
+            if(Environment.GetEnvironmentVariable("FLOAT_RENDER_ONLY")=="1"){
+                var handle=new WindowInteropHelper(panel).EnsureHandle();
+                FloatWindow.Scale=HwndSource.FromHwnd(handle).CompositionTarget.TransformToDevice.M11;
+                pet.Left=pet.Top=-11000;pet.Width=pet.Height=24;dot=DesktopMark();pet.Content=dot;pet.Show();
+                BuildInput();ApplyColors();Chat();
+                await RenderChecks();
+                status=0;return;
+            }
             Check(Bootstrap.InitialTint(folder)==unchecked((int)0xff4285F4),"first launch fallback color");
             File.WriteAllText(Path.Combine(folder,"colors.txt"),"#5B866E\n#01FFFFFF");
             Check(Bootstrap.InitialTint(folder)==unchecked((int)0xff5b866e),"first frame uses saved color");
@@ -646,11 +768,9 @@ partial class WinHelper{
             dot=DesktopMark();pet.Content=dot;pet.Show();
             BuildInput();ApplyColors();Chat();
             Check(pet.IsAbove(panel),"dot above chat");
-            for(int i=0;i<100&&!webReady&&webFailure==null;i++)await Task.Delay(120);
-            Check(webReady,"WebView "+webFailure);
             if(Environment.GetEnvironmentVariable("FLOAT_TEST_OLLAMA")=="1")await ChatRoundTrip();
             await Preview("empty");
-            Check(await pane.Inspect("!document.querySelector('.float-mark') && document.querySelector('.welcome').textContent.includes('有什么想问的')")=="true","welcome without decorative dot");
+            Check(welcome.IsVisible&&welcome.Text=="有什么想问的？","native welcome without decorative dot");
             var mark=DesktopMark();
             Check(mark.Data is EllipseGeometry&&mark.Data.Bounds.Width==mark.Data.Bounds.Height&&!mark.IsHitTestVisible,"single dot");
             Check(dot.Effect is System.Windows.Media.Effects.DropShadowEffect,"dot glow");
@@ -724,17 +844,17 @@ partial class WinHelper{
             pending=new CancellationTokenSource();
             UpdateAction("正在运行样例 2 / 4");
             await Preview("activity");
-            Check((await pane.Inspect("document.querySelector('.waiting')?.textContent")).Contains("2 / 4"),"inline stage");
+            Check(waiting.IsVisible&&waitingLabel.Text.Contains("2 / 4"),"inline stage");
             Append("示例");UpdateAction("正在撰写回答");await Task.Delay(160);
-            Check(await pane.Inspect("document.querySelectorAll('.waiting').length")=="1","status while streaming");
-            pending.Dispose();pending=null;liveAction="";FinishStream();WebTheme();NewSession();
+            Check(waiting.IsVisible,"status while streaming");
+            pending.Dispose();pending=null;liveAction="";FinishStream();RefreshConversation();NewSession();
             await Task.Delay(180);
-            Check(await pane.Inspect("document.querySelectorAll('.waiting').length")=="0","stage cleared");
+            Check(!waiting.IsVisible,"stage cleared");
             AddMessage("为什么 sin x / x 在零点的极限是 1？",true);
             Append("**用泰勒展开就能看出来。**\n\n- 当 x 趋近 0 时，$\\sin x=x+O(x^3)$。\n- 两边除以 x，余项趋近于零。\n\n");Append("$$\\lim_{x\\to0}\\frac{\\sin x}{x}=1$$");FinishStream();
             await Task.Delay(450);
-            Console.WriteLine(await pane.Inspect("[innerWidth,innerHeight,document.querySelectorAll('.katex').length,document.querySelectorAll('article').length]"));
-            Check(await pane.Inspect("document.querySelectorAll('.katex').length")=="2","math");
+            Console.WriteLine("math paths "+MathPaths(Payload(1) as RichTextBox));Snapshot("native-math");
+            Check(MathPaths(Payload(1) as RichTextBox)==2,"math");
             await Preview("chat");
             var originalBg=chatColor;var originalUi=systemTextColor;
             chatColor="#ACFFFFFF";systemTextColor="#52242932";ApplyColors();
@@ -761,9 +881,9 @@ partial class WinHelper{
             string bg0=GetColor(1),sys0=GetColor(2),chat0=GetColor(3);
             SetColor(1,"#01131313");SetColor(2,"#F2FFFFFF");SetColor(3,"#F2FFFFFF");
             await Preview("dark");
-            Check(await pane.Inspect("document.querySelectorAll('article').length")=="2","palette preserves messages");
+            Check(messages.Children.Count==2&&PaintedPixels()>0,"palette preserves messages");
             SetColor(1,bg0);SetColor(2,sys0);SetColor(3,chat0);
-            using(var f=File.Create("messages.png"))await pane.Capture(f);
+            Snapshot("messages");
             box.Text="保留输入";Check(SaveDraft(),"draft");
             string path=Store.FileFor(current.id);
             foreach(var w in new[]{260,336,520}){
@@ -794,11 +914,11 @@ partial class WinHelper{
             newChatButton.RaiseEvent(press);
             await Task.Delay(240);
             Check(press.Handled&&current==null&&typing&&box.Text==""&&messages.Children.Count==0,"new chat press clears native messages");
-            Check(blankPending<0&&webReady&&await pane.Inspect("document.querySelectorAll('article').length")=="0","new chat clears web");
-            Check(await pane.Inspect("document.querySelectorAll('.welcome').length")=="1","welcome visible");
+            Check(messages.Children.Count==0&&welcome.IsVisible,"new chat clears content");
+            Check(welcome.IsVisible&&welcome.Text=="有什么想问的？","native welcome without decorative dot");
             Check(windowK==16,"new session resets to 16K");Check(panel.Content==oldShell&&field==oldInput,"new session stable");
-            int previousRevision=revision;OpenConversation(path);
-            Check(revision==previousRevision+1&&panel.Content==oldShell,"replace without blank reset");
+            OpenConversation(path);
+            Check(panel.Content==oldShell&&messages.Children.Count==2,"restore two native rows without rebuilding shell");
             Check(box.Text=="保留输入"&&current.rows.Count==2,"history restore");
             Check(windowK==32,"saved session keeps context");
             box.Clear();Branch(1,0);Check(current.rows.Count==2&&Store.FileFor(current.id)!=path,"branch");
@@ -919,9 +1039,10 @@ partial class WinHelper{
             Check(!KeyHook.EditorShortcut('S')&&KeyHook.EditorShortcut('V'),"key isolation");
             var repeat=new PressLimit();Check(repeat.Accept(65,true)&&repeat.Accept(65,true)&&!repeat.Accept(65,true)&&repeat.Accept(65,false)&&repeat.Accept(65,true),"press limit");
             if(Environment.GetEnvironmentVariable("FLOAT_VERIFY")=="1")await NativeLimits();
+            await RenderChecks();
             Console.WriteLine("PASS "+assertions);status=0;
         }catch(Exception ex){Console.WriteLine(ex);}
-        finally{quitting=true;CloseVoice();if(pane!=null)pane.Dispose();Shutdown(status);}
+        finally{quitting=true;CloseVoice();Shutdown(status);}
     }
 }
 

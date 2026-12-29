@@ -41,7 +41,7 @@ partial class WinHelper {
         UpdateVisibility();
         box.Foreground=ChatInk;box.FontWeight=measure.FontWeight=Weights[chatWeight];
         if(cursor!=null)cursor.Fill=ChatInk;
-        if(webReady)WebTheme();
+        welcome.Foreground=ChatInk;welcome.FontWeight=Weights[chatWeight];
         foreach(Border b in messages.Children){
             var t=b.Tag as TextBox;
             if(t!=null&&t.Tag is bool){

@@ -203,12 +203,17 @@ partial class WinHelper
 partial class WinHelper {
     Border ChatTool(string tip,string pathData,Action run,StackPanel owner){
         var b=Button("",run);b.Width=24;b.Height=20;b.Padding=new Thickness(0);b.ToolTip=tip;
-        var icon=new System.Windows.Shapes.Path{Data=Geometry.Parse(pathData),Stroke=SystemInk,
+        var icon=new System.Windows.Shapes.Path{Data=Geometry.Parse(pathData),Stroke=actionInk,
             StrokeThickness=1.15,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
-            StrokeLineJoin=PenLineJoin.Round,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Opacity=.34};
+            StrokeLineJoin=PenLineJoin.Round,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Style=MessageActionStyle()};
         b.Child=icon;
-        owner.MouseEnter+=delegate{icon.Opacity=.72;};owner.MouseLeave+=delegate{icon.Opacity=.34;};
-        b.MouseEnter+=delegate{icon.Opacity=1;};b.MouseLeave+=delegate{icon.Opacity=owner.IsMouseOver?.72:.34;};
+        Action update=()=>{
+            if(b.IsMouseOver)icon.Opacity=1;
+            else if(owner.IsMouseOver&&!PrivateChat)icon.Opacity=.72;
+            else icon.ClearValue(UIElement.OpacityProperty);
+        };
+        owner.MouseEnter+=delegate{update();};owner.MouseLeave+=delegate{update();};
+        b.MouseEnter+=delegate{update();};b.MouseLeave+=delegate{update();};
         System.Windows.Automation.AutomationProperties.SetName(b,tip);
         return b;
     }

@@ -17,8 +17,8 @@ using Screen = System.Windows.Forms.Screen;
 using CursorPos = System.Windows.Forms.Cursor;
 using Path = System.IO.Path;
 
-[assembly: AssemblyVersion("2.3.4.0")]
-[assembly: AssemblyFileVersion("2.3.4.0")]
+[assembly: AssemblyVersion("2.3.5.0")]
+[assembly: AssemblyFileVersion("2.3.5.0")]
 [assembly: AssemblyTitle("浮点")]
 [assembly: AssemblyProduct("浮点")]
 [assembly: AssemblyDescription("桌面悬浮对话工具")]

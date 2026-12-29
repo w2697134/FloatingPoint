@@ -44,6 +44,7 @@ partial class WinHelper {
         ApplyMessageColors();
     }
     void ApplyMessageColors(){
+        actionInk.Color=PrivateChat?Color.FromRgb(112,116,120):SystemInk.Color;
         messageInk.Color=PrivateChat?Color.FromRgb(116,118,121):ChatInk.Color;
         welcome.Foreground=messageInk;welcome.FontWeight=Weights[chatWeight];
         foreach(Border b in messages.Children){

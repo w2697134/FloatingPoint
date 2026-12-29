@@ -25,10 +25,10 @@ partial class WinHelper {
     }
     Border CopyAction(bool mine,TextBox text,Action copy,StackPanel group){
         var glyph=new System.Windows.Shapes.Path{
-            StrokeThickness=1.1,Stroke=SystemInk,StrokeLineJoin=PenLineJoin.Round,
+            StrokeThickness=1.1,Stroke=actionInk,StrokeLineJoin=PenLineJoin.Round,
             StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
             HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
-            Opacity=.34,IsHitTestVisible=false};
+            Style=MessageActionStyle(),IsHitTestVisible=false};
         if(text!=null)glyph.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
             new System.Windows.Data.Binding("Foreground"){Source=text,Mode=System.Windows.Data.BindingMode.OneWay});
         var sheets=Geometry.Parse("M 2,3.5 H 6.5 Q 8,3.5 8,5 V 9.5 Q 8,11 6.5,11 H 2 Q .5,11 .5,9.5 V 5 Q .5,3.5 2,3.5 Z M 3.5,1.5 Q 3.75,.5 5,.5 H 9.5 Q 11,.5 11,2 V 6.5 Q 11,7.75 10,8");
@@ -39,8 +39,10 @@ partial class WinHelper {
             Margin=new Thickness(text==null?0:5,0,text==null?0:5,0),Child=glyph,Cursor=Cursors.Hand};
         var reset=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(950)};
         Action fade=()=>{
-            double opacity=glyph.Data==check||button.IsMouseOver?1:group.IsMouseOver ? .72 : .34;
-            glyph.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(opacity,TimeSpan.FromMilliseconds(110)));
+            double? target=glyph.Data==check||button.IsMouseOver ? 1.0 : group.IsMouseOver&&!PrivateChat ? (double?).72 : null;
+            glyph.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation{
+                From=glyph.Opacity,To=target,Duration=TimeSpan.FromMilliseconds(110),
+                FillBehavior=target.HasValue?System.Windows.Media.Animation.FillBehavior.HoldEnd:System.Windows.Media.Animation.FillBehavior.Stop});
         };
         reset.Tick+=delegate{reset.Stop();glyph.Data=sheets;fade();};
         Action runCopy=()=>{
@@ -55,7 +57,7 @@ partial class WinHelper {
         group.MouseEnter+=delegate{fade();};group.MouseLeave+=delegate{fade();};
         button.MouseEnter+=delegate{fade();};button.MouseLeave+=delegate{fade();};
         System.Windows.Automation.AutomationProperties.SetName(button,"复制整条消息");
-        return NormalChat(button);
+        return button;
     }
     Border MessageRow(Border body,bool mine,TextBox text,Action copy){
         var group=new StackPanel{Background=Brushes.Transparent};
@@ -64,7 +66,7 @@ partial class WinHelper {
         var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=mine?HorizontalAlignment.Right:HorizontalAlignment.Left};
         var action=CopyAction(mine,text,copy,group);
         action.Margin=new Thickness(mine?0:5,0,mine?5:0,0);
-        tools.Children.Add(action);group.Children.Add(NormalChat(tools));
+        tools.Children.Add(action);group.Children.Add(tools);
         var row=new Border{Child=group,Tag=text,MaxWidth=lastBubbleWidth>0?lastBubbleWidth:250,Margin=new Thickness(0,0,3,7),
             HorizontalAlignment=mine?HorizontalAlignment.Right:HorizontalAlignment.Left};
         return text==null?NormalChat(row):row;

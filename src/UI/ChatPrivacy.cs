@@ -17,6 +17,18 @@ partial class WinHelper {
     void UpdateChatSurface(){
         if(chatFrame!=null)chatFrame.Background=PrivateChat&&subpage==null?ColorOf("#01808080"):paper;
     }
+    // Action icons share a style so both existing and incoming replies follow the mode.
+    readonly SolidColorBrush actionInk=new SolidColorBrush();
+    Style actionStyle;
+    Style MessageActionStyle(){
+        if(actionStyle!=null)return actionStyle;
+        actionStyle=new Style(typeof(System.Windows.Shapes.Path));
+        actionStyle.Setters.Add(new Setter(UIElement.OpacityProperty,.34));
+        var visible=new DataTrigger{Binding=new Binding("Visibility"){Source=chatActions},Value=Visibility.Collapsed};
+        visible.Setters.Add(new Setter(UIElement.OpacityProperty,.92));
+        actionStyle.Triggers.Add(visible);
+        return actionStyle;
+    }
     TextBlock privateHint;
     void UpdatePrivateHint(){
         if(privateHint==null)return;
@@ -51,12 +63,12 @@ partial class WinHelper {
         chatHeader.BorderBrush=hide?Brushes.Transparent:Hairline;
         var eye=(System.Windows.Shapes.Path)privacyButton.Child;
         eye.Data=Geometry.Parse(paths[hide?"eye":"eyeOff"]);
-        eye.Stroke=hide?Brushes.Gray:SystemInk;
-        eye.Opacity=hide ? .74 : 1;
+        eye.Stroke=hide?ColorOf("#72767B"):SystemInk;
+        eye.RenderTransformOrigin=new Point(.5,.5);
+        eye.RenderTransform=hide?new ScaleTransform(1.14,1.14):Transform.Identity;
         privacyButton.ToolTip=hide?null:"隐私模式";
         System.Windows.Automation.AutomationProperties.SetName(privacyButton,hide?"恢复聊天界面":"隐私模式");
         conversationHost.Opacity=hide ? .68 : 1;
-        messages.IsHitTestVisible=!hide;
         composer.Opacity=hide ? .74 : 1;
         field.Margin=new Thickness(0,0,hide?0:29,0);
         placeholder.Foreground=hide?messageInk:SystemInk;

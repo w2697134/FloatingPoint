@@ -19,7 +19,7 @@ partial class WinHelper {
         if(parent!=null)parent.Children.Remove(conversationHost);
         if(scroll.Parent==null){
             timeline.Children.Add(messages);timeline.Children.Add(waiting);
-            scroll.Background=Brushes.Transparent; // Keep wheel input when messages are read-only.
+            scroll.Background=Brushes.Transparent;
             scroll.Content=timeline;
             conversationHost.Children.Add(scroll);conversationHost.Children.Add(welcome);
             for(int n=0;n<3;n++){

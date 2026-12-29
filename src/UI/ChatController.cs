@@ -48,6 +48,7 @@ partial class WinHelper {
     }
     async void Submit()
     {
+        if(PrivateChat)return;
         if(importing||managingProviders)return;
         if(!CustomModel){ChooseConnection();return;}
         if(model!=Connection.ActiveId){Notice("原模型不可用，请重新选择");return;}

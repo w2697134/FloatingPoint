@@ -24,16 +24,18 @@ partial class WinHelper {
     Grid chatPages;
     DockPanel chatPageRoot,voicePageRoot;
     void PageHeader(DockPanel root){
-        var handle=HeaderLine();
+        var handle=chatHeader=HeaderLine();
         var line=new DockPanel();
         chatDismiss=IconButton("close","收起 · "+Shortcut(HotkeyId),CloseChat);Add(line,chatDismiss,Dock.Right);
-        Add(line,MakeClipButton(),Dock.Right);
-        Add(line,IconButton("audio","录音列表",VoicePage),Dock.Right);
+        privacyButton=IconButton("eyeOff","隐私模式",ToggleChatPrivacy,true);
+        Add(line,privacyButton,Dock.Right);
+        Add(chatActions,MakeClipButton(),Dock.Right);
+        Add(chatActions,IconButton("audio","录音列表",VoicePage),Dock.Right);
         newChatButton=IconButton("new","新会话",NewSession,true);
         newChatButton.Width=32;
-        Add(line,newChatButton,Dock.Left);
-        Add(line,IconButton("history","历史会话",History),Dock.Left);
-        line.Children.Add(HandleMark());
+        Add(chatActions,newChatButton,Dock.Left);
+        Add(chatActions,IconButton("history","历史会话",History),Dock.Left);
+        chatActions.Children.Add(HandleMark());line.Children.Add(chatActions);
         handle.Child=line;
         Add(root,handle,Dock.Top);
     }
@@ -44,7 +46,7 @@ partial class WinHelper {
             CloseCapacity();StopTyping();
             if(subpage!=null){var old=subpage;subpage=null;SwitchPage(chatPages,old,chatPageRoot,-1);}
             voicePageRoot=null;recordings=null;recordControl=null;
-            chatPageRoot.Visibility=Visibility.Visible;
+            chatPageRoot.Visibility=Visibility.Visible;UpdateChatSurface();
             if(panel.Content!=chatShell||!panel.IsVisible)
                 PresentShell(chatShell);
             DrawSelectors();DrawChips();DrawTray();Refresh();ShowProgress(activity);
@@ -56,7 +58,7 @@ partial class WinHelper {
         progress.TextWrapping=TextWrapping.NoWrap;progress.TextTrimming=TextTrimming.CharacterEllipsis;
         progress.Margin=new Thickness(2,0,2,6);
         progress.Visibility=Visibility.Collapsed;
-        Add(root,progress,Dock.Top);
+        Add(root,NormalChat(new Border{Child=progress}),Dock.Top);
         sendButton=Button("",()=>{
             if(pending!=null){pending.Cancel();return;}
             if(String.IsNullOrWhiteSpace(box.Text)&&!HasAttachments)StartTyping();else Submit();
@@ -97,7 +99,7 @@ partial class WinHelper {
         input.Children.Add(entry);
         composer=new Border{Child=input,Background=Brushes.Transparent,CornerRadius=new CornerRadius(14),
             BorderThickness=new Thickness(1),BorderBrush=rim,Margin=new Thickness(0,5,0,0),SnapsToDevicePixels=true};
-        Add(root,composer,Dock.Bottom);
+        Add(root,NormalChat(composer),Dock.Bottom);
         chips=new StackPanel();
         chips.Margin=new Thickness(0,1,0,1);
         DrawChips();
@@ -108,11 +110,11 @@ partial class WinHelper {
         var media=new ScrollViewer{Content=attachments,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Focusable=false};
         root.SizeChanged+=delegate{media.MaxHeight=Math.Min(138,Math.Max(24,root.ActualHeight*.26));};
-        media.MaxHeight=96;Add(root,media,Dock.Bottom);
+        media.MaxHeight=96;Add(root,NormalChat(media),Dock.Bottom);
         var jump=Button("↓",()=>scroll.ScrollToEnd());jump.Width=28;jump.Height=22;jump.Padding=new Thickness(0);
         jump.ToolTip="回到最新消息";jump.HorizontalAlignment=HorizontalAlignment.Right;
         jump.Visibility=Visibility.Collapsed;latest=jump;
-        Add(root,jump,Dock.Bottom);
+        Add(root,NormalChat(new Border{Child=jump}),Dock.Bottom);
         scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Hidden;
         scroll.Focusable=false;scroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
         MountConversation(root);

@@ -19,13 +19,14 @@ partial class WinHelper {
         if(parent!=null)parent.Children.Remove(conversationHost);
         if(scroll.Parent==null){
             timeline.Children.Add(messages);timeline.Children.Add(waiting);
+            scroll.Background=Brushes.Transparent; // Keep wheel input when messages are read-only.
             scroll.Content=timeline;
             conversationHost.Children.Add(scroll);conversationHost.Children.Add(welcome);
             for(int n=0;n<3;n++){
-                var dot=new System.Windows.Shapes.Ellipse{Width=4,Height=4,Fill=ChatInk,Margin=new Thickness(0,0,4,0)};
+                var dot=new System.Windows.Shapes.Ellipse{Width=4,Height=4,Fill=messageInk,Margin=new Thickness(0,0,4,0)};
                 waiting.Children.Add(dot);
             }
-            waitingLabel.Foreground=ChatInk;waiting.Children.Add(waitingLabel);
+            waitingLabel.Foreground=messageInk;waiting.Children.Add(waitingLabel);
             waiting.IsVisibleChanged+=delegate{
                 for(int n=0;n<3;n++){
                     var dot=waiting.Children[n];
@@ -37,7 +38,7 @@ partial class WinHelper {
                 }
             };
         }
-        welcome.Foreground=ChatInk;welcome.FontWeight=Weights[chatWeight];
+        welcome.Foreground=messageInk;welcome.FontWeight=Weights[chatWeight];
         root.Children.Add(conversationHost);
         RefreshConversation();
     }
@@ -46,7 +47,7 @@ partial class WinHelper {
         welcome.Visibility=empty?Visibility.Visible:Visibility.Collapsed;
         if(empty&&latest!=null)latest.Visibility=Visibility.Collapsed;
         waitingLabel.Text=liveAction;
-        waiting.Visibility=!empty&&pending!=null?Visibility.Visible:Visibility.Collapsed;
+        waiting.Visibility=!PrivateChat&&!empty&&pending!=null?Visibility.Visible:Visibility.Collapsed;
     }
     void RefreshDisplay(){
         if(!conversationHost.IsVisible)return;
@@ -69,13 +70,13 @@ partial class WinHelper {
         head.Height=25;head.Padding=new Thickness(1,0,1,0);head.HorizontalAlignment=HorizontalAlignment.Left;
         var caption=(TextBlock)head.Child;
         caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;
-        caption.FontSize=12;caption.Foreground=ChatInk;head.ToolTip=title;
+        caption.FontSize=12;caption.Foreground=messageInk;head.ToolTip=title;
         stack.Children.Add(head);stack.Children.Add(area);
-        return stack;
+        return NormalChat(stack);
     }
     UIElement TextDetail(string value,bool source=false){
         var text=Label(String.IsNullOrEmpty(value)?"（空）":value,12);
-        text.Foreground=ChatInk;text.TextWrapping=TextWrapping.Wrap;
+        text.Foreground=messageInk;text.TextWrapping=TextWrapping.Wrap;
         text.Margin=new Thickness(1,2,1,5);
         if(source)text.FontFamily=new FontFamily("Consolas, Microsoft YaHei UI");
         var group=new StackPanel();
@@ -108,7 +109,7 @@ partial class WinHelper {
         var group=(StackPanel)row.Child;
         if(message.incomplete){
             var interrupted=Label("未完成",12);interrupted.Margin=new Thickness(10,0,0,3);
-            group.Children.Insert(1,interrupted);
+            group.Children.Insert(1,NormalChat(interrupted));
         }
         if(String.IsNullOrWhiteSpace(message.verification))return;
         var trials=message.trials;
@@ -117,7 +118,7 @@ partial class WinHelper {
             foreach(var trial in trials){
                 if(trial==null)continue;
                 var t=trial;
-                var heading=Label("第 "+(++round)+" 轮 · "+t.lang,12,Ink,true);heading.Foreground=ChatInk;
+                var heading=Label("第 "+(++round)+" 轮 · "+t.lang,12,Ink,true);heading.Foreground=messageInk;
                 panel.Children.Add(heading);
                 panel.Children.Add(Disclosure("送测源码",()=>TextDetail(t.source,true)));
                 if(t.samples==null||t.samples.Length==0)panel.Children.Add(Label("未运行样例",12));
@@ -135,6 +136,6 @@ partial class WinHelper {
             }
             return panel;
         });
-        group.Children.Insert(1,new Border{Child=detail,Margin=new Thickness(9,0,4,3)});
+        group.Children.Insert(1,NormalChat(new Border{Child=detail,Margin=new Thickness(9,0,4,3)}));
     }
 }

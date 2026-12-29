@@ -1,6 +1,6 @@
 ﻿# 浮点 · Windows 桌面助手
 
-[下载 2.3.2 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.2/FloatingPoint-Desktop-2.3.2-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.2/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
+[下载 2.3.3 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.3/FloatingPoint-Desktop-2.3.3-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.3/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
 
 保留桌面浮点的普通 AI 聊天、图片问答、Markdown 和公式、样例验证、截图、系统录音、模拟打字和自定义快捷键。没有内置 Agent、转写引擎、模型权重或账号。
 
@@ -27,6 +27,12 @@
 [本地详细参考](src/reference/LOCAL.md) · [云端详细参考](src/reference/CLOUD.md)
 
 首次没有预选供应商或指定模型。配置参考中的参数只作示例。模型管理和编辑页均可点「复制本地参考」或「复制云端参考」，将不含个人信息的内置说明发给外部助手。
+
+## 2.3.3 聊天隐私模式
+
+- 点聊天框右上角的眼睛，隐藏输入框、图片和操作按钮，只保留淡色文字与恢复按钮。再次点击原位置恢复。当前回复继续生成，草稿和附件保留。收起窗口后再打开仍处于隐私模式，退出应用后重置。
+- 隐私模式只改变界面显示。旁人仍有可能读到文字，需要完全隐藏时请收起聊天窗口。
+- 模拟打字进度改为小号半透明百分比，去掉提示框底色。真人模式每个字符的目标速度在设定值上下 20% 内随机变化，标点和换行同样适用。匀速模式维持设定值。
 
 ## 2.3.2 聊天显示修复
 

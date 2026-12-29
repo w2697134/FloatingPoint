@@ -67,7 +67,7 @@ partial class WinHelper {
     }
     UIElement WithGrips(UIElement root)
     {
-        var grid=new Grid();grid.Children.Add(Frame(root));
+        var grid=new Grid();chatFrame=Frame(root);grid.Children.Add(chatFrame);
         for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
             if(x==0&&y==0)continue;
             bool corner=x*y!=0;
@@ -80,6 +80,7 @@ partial class WinHelper {
             if(x==1&&y==1)hit.Child=new System.Windows.Shapes.Path{Data=Geometry.Parse("M 0,7 L 7,0 M 4,8 L 8,4"),
                 Stroke=ColorOf("#BDBDBD"),StrokeThickness=1.4};
             Grip(hit,x,y,x==0?Cursors.SizeNS:y==0?Cursors.SizeWE:x==y?Cursors.SizeNWSE:Cursors.SizeNESW);
+            if(hit.Child!=null)NormalChat((FrameworkElement)hit.Child);
             grid.Children.Add(hit);
         }
         return grid;

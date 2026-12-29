@@ -143,7 +143,51 @@ partial class WinHelper{
             }
         }
     }
+    async Task TypingRateChecks(){
+        var p=new TypeProfile();
+        var random=new Random(512);
+        foreach(int rate in new[]{30,80,3000,6000}){
+            p.speed=rate;p.human=true;
+            double min=rate*.8,max=rate*1.2;
+            Check(Math.Abs(60000/ClipboardTyper.IntervalMs(p,0)-min)<1e-6&&
+                Math.Abs(60000/ClipboardTyper.IntervalMs(p,1)-max)<1e-6,"human rate endpoints "+rate);
+            double lo=max,hi=min;
+            for(int i=0;i<25000;i++){
+                double v=60000/ClipboardTyper.IntervalMs(p,random.NextDouble());
+                lo=Math.Min(lo,v);hi=Math.Max(hi,v);
+            }
+            Check(lo>=min&&hi<=max&&hi-lo>rate*.39,"bounded random rates "+rate);
+            p.human=false;
+            Check(ClipboardTyper.IntervalMs(p,0)==60000.0/rate&&ClipboardTyper.IntervalMs(p,1)==60000.0/rate,"constant speed "+rate);
+        }
+        p.human=true;
+        var content=String.Concat(Enumerable.Repeat("Aa中文😀，。\n\t42!",24));
+        var typed=new System.Text.StringBuilder();
+        var progress=new List<int>();
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        var gaps=new List<double>();double last=0;
+        var status=await Task.Run(()=>ClipboardTyper.Play(content,p,CancellationToken.None,()=>true,x=>{
+            double now=clock.Elapsed.TotalMilliseconds;
+            if(typed.Length>0)gaps.Add(now-last);
+            typed.Append(x);
+            if(typed.Length==10)Thread.Sleep(75);
+            last=clock.Elapsed.TotalMilliseconds;
+            return true;
+        },n=>progress.Add(n)));
+        Check(status=="已完成"&&content==typed.ToString(),"unicode, punctuation and newlines preserved");
+        Check(progress.SequenceEqual(progress.OrderBy(x=>x))&&progress.Last()==100,"monotonic progress");
+        Check(gaps.Min()>=60000.0/7200-.08,"no catch-up burst");
+        Console.WriteLine("CPM 6000: {0} intervals, min {1:F2} ms, median {2:F2} ms, mean {3:F2} ms",gaps.Count,gaps.Min(),gaps.OrderBy(x=>x).ElementAt(gaps.Count/2),gaps.Average());
+        using(var stop=new CancellationTokenSource()){
+            p.speed=30;int count=0;clock.Restart();
+            status=await Task.Run(()=>ClipboardTyper.Play("ab",p,stop.Token,()=>true,x=>{count++;stop.CancelAfter(40);return true;},n=>{}));
+            Check(status=="已停止"&&count==1&&clock.ElapsedMilliseconds<1200,"interrupt long random wait");
+        }
+        p.speed=6000;int sent=0;
+        Check(ClipboardTyper.Play("abc",p,CancellationToken.None,()=>sent==0,x=>{sent++;return true;},n=>{})=="已停止"&&sent==1,"human typing stops on focus change");
+    }
     async Task TypingToolChecks(){
+        await TypingRateChecks();
         var p=new TypeProfile();
         p.Load(new[]{"cpm=3000","keys=1","human=1","code=1"});
         Check(p.speed==3000&&p.keys&&p.code&&p.human,"typing preferences");
@@ -625,10 +669,13 @@ partial class WinHelper{
             Check(messages.Children.Count==1&&((TextBox)((Border)messages.Children[0]).Tag).Text=="can you see this","sent message visible");
             Check(progress.IsVisible&&progress.Text.Length>0,"activity visible in native view");
             Snapshot("surface-sending");
+            PressPrivacy();Check(!progress.IsVisible&&!waiting.IsVisible&&pending!=null,"hide while waiting");
             release.TrySetResult(true);
             for(int i=0;i<60&&pending!=null;i++)await Task.Delay(50);
             Check(response.IsCompleted&&pending==null&&messages.Children.Count==2,"reply arrived");
             Check(scroll.IsVisible&&((TextBox)((Border)messages.Children[1]).Tag).Text=="rendered reply","reply visible without compositor");
+            Check(PrivateChat&&!composer.IsVisible&&Payload(1).IsVisible,"receive reply in private chat");
+            PressPrivacy();
             Snapshot("surface-reply");
             Check(PaintedPixels()>0&&Payload(1).IsVisible,"reply painted in window");
             Console.WriteLine("Native submission, user text, progress and reply OK");
@@ -659,6 +706,62 @@ partial class WinHelper{
         bitmap.Render(conversationHost);
         var pixels=new int[w*h];bitmap.CopyPixels(pixels,w*4,0);
         return pixels.Count(x=>((uint)x>>24)>32);
+    }
+    void PressPrivacy(){
+        panel.UpdateLayout();
+        var pt=privacyButton.TranslatePoint(new Point(14,14),panel);
+        Check(panel.InputHitTest(pt)==privacyButton,"privacy button hittable");
+        var press=new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+            Environment.TickCount,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.PreviewMouseLeftButtonDownEvent};
+        privacyButton.RaiseEvent(press);
+        Check(press.Handled,"privacy press routed");
+        panel.UpdateLayout();
+    }
+    void CheckTypingHint(){
+        TypeHint("64%",false);typeBubble.UpdateLayout();
+        Check(typeBubble.Content==typeHint&&typeBubble.AllowsTransparency&&typeBubble.Background==Brushes.Transparent&&typeHint.Background==null,"typing hint has no plate");
+        Check(typeHint.IsVisible&&typeHint.Text=="64%"&&typeHint.FontSize==10&&typeHint.Opacity<=.5,"small faint progress");
+        Check(!typeBubble.IsActive&&!typeBubble.IsHitTestVisible,"progress does not take focus");
+        TypeHint("已停止");Check(typeHint.Opacity>.5&&typeBubble.Content==typeHint,"stop hint still legible");
+        typeBubble.Hide();
+    }
+    async Task PrivateViewChecks(){
+        var saved=visibilityLevel;
+        var draft=box.Text="草稿保留";
+        var pic=new Picture(BitmapSource.Create(6,6,96,96,PixelFormats.Bgra32,null,Enumerable.Repeat((byte)255,144).ToArray(),24));
+        pics.Add(pic);DrawTray();
+        ShowProgress("测试中");StartTyping();
+        var eyeAt=privacyButton.TranslatePoint(new Point(),panel);
+        var row=(StackPanel)((Border)messages.Children[1]).Child;
+        var code=(RichTextBox)Payload(1);
+        var copy=code.Document.Blocks.OfType<System.Windows.Documents.Paragraph>()
+            .SelectMany(b=>b.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()).Select(x=>x.Child).OfType<Border>().Single();
+        Check(typing&&copy.IsVisible&&tray.IsVisible,"ordinary chat before privacy");
+        PressPrivacy();await Task.Delay(80);
+        Check(!typing&&PrivateChat&&privacyButton.IsVisible&&!newChatButton.IsVisible&&!chatDismiss.IsVisible,"only privacy control in header");
+        Check(eyeAt==privacyButton.TranslatePoint(new Point(),panel),"eye stays in place");
+        Check(!composer.IsVisible&&!tray.IsVisible&&!chips.IsVisible&&!progress.IsVisible&&!latest.IsVisible,"hide all chat controls");
+        Check(!copy.IsVisible&&!row.Children[1].IsVisible&&!row.Children[2].IsVisible,"hide inline copy, verification and row tools");
+        Check(conversationHost.Opacity<=.35&&PaintedPixels()>0&&Payload(0).IsVisible&&Payload(1)==code,"dim text remains with formatting");
+        Check(((SolidColorBrush)chatFrame.Background).Color.A<=1&&((Border)((StackPanel)((Border)messages.Children[0]).Child).Children[0]).Background==Brushes.Transparent,"no frame or bubble");
+        var hit=panel.InputHitTest(scroll.TranslatePoint(new Point(40,16),panel)) as DependencyObject;
+        Check(hit!=null&&(hit==scroll||scroll.IsAncestorOf(hit)),"scroll hit in private chat");
+        Snapshot("private-rich");Snapshot("dark-private-rich");
+        StartTyping();Submit();Check(!typing&&box.Text==draft&&pending==null,"no invisible input");
+        AddPhoto(pic);Record(new Imported{mine=true,image=pic.Data});
+        Append("**继续回复");Append("**");FinishStream();
+        ShowProgress("reply finished");SetVisibilityLevel(100);
+        await Task.Delay(70);
+        Check(!messages.Children[2].IsVisible&&Payload(3).IsVisible&&!progress.IsVisible&&conversationHost.Opacity<=.35,"stream and image respect privacy");
+        Check(!((StackPanel)((Border)messages.Children[3]).Child).Children[1].IsVisible,"new controls stay hidden");
+        HidePanel();Chat();StartTyping();await Task.Delay(230);
+        Check(PrivateChat&&!typing&&privacyButton.IsVisible&&!composer.IsVisible,"private on reopen");
+        PressPrivacy();await Task.Delay(70);
+        Check(!PrivateChat&&copy.IsVisible&&row.Children[1].IsVisible&&row.Children[2].IsVisible&&chatDismiss.IsVisible,"restore original controls");
+        Check(conversationHost.Opacity==1&&chatFrame.Background==paper&&messages.Children[2].IsVisible&&messageInk.Color==ChatInk.Color,"restore current theme");
+        Check(box.Text==draft&&tray.IsVisible&&pics.Count==1&&composer.IsVisible&&current.rows[3].text=="**继续回复**","restore draft and new replies");
+        SetVisibilityLevel(saved);pics.Clear();box.Clear();DrawTray();ShowProgress("");
+        Console.WriteLine("Private chat OK: fixed eye, text only, hidden input, stream, attachments, reopen and restore");
     }
     async Task RenderChecks(){
         Chat();NewSession();StopTyping();await Task.Delay(270);
@@ -699,6 +802,10 @@ partial class WinHelper{
         FormatMessage((Border)messages.Children[1],false);
         Check(Payload(1) is RichTextBox&&PaintedPixels()>0,"rich toggle");
         Snapshot("native-rich");
+        await PrivateViewChecks();
+        CheckTypingHint();
+        NewSession();StopTyping();AddMessage("周末有什么安排？",true);AddMessage("上午去公园走走，下午读两章书。",false);
+        await Task.Delay(110);PressPrivacy();Snapshot("privacy-chat");PressPrivacy();
         NewSession();StopTyping();
         for(int i=0;i<10;i++)Append(new string('x',1600)+"\n");
         FinishStream();await Task.Delay(100);

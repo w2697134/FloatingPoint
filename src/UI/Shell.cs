@@ -60,7 +60,7 @@ partial class WinHelper {
     }
     void OpenSubpage(DockPanel page){
         var old=subpage??chatPageRoot;
-        subpage=page;chatPages.Children.Add(page);
+        subpage=page;UpdateChatSurface();chatPages.Children.Add(page);
         SwitchPage(chatPages,old,page,1);
     }
 }

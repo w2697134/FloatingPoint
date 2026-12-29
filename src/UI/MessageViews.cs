@@ -55,7 +55,7 @@ partial class WinHelper {
         group.MouseEnter+=delegate{fade();};group.MouseLeave+=delegate{fade();};
         button.MouseEnter+=delegate{fade();};button.MouseLeave+=delegate{fade();};
         System.Windows.Automation.AutomationProperties.SetName(button,"复制整条消息");
-        return button;
+        return NormalChat(button);
     }
     Border MessageRow(Border body,bool mine,TextBox text,Action copy){
         var group=new StackPanel{Background=Brushes.Transparent};
@@ -64,11 +64,13 @@ partial class WinHelper {
         var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=mine?HorizontalAlignment.Right:HorizontalAlignment.Left};
         var action=CopyAction(mine,text,copy,group);
         action.Margin=new Thickness(mine?0:5,0,mine?5:0,0);
-        tools.Children.Add(action);group.Children.Add(tools);
-        return new Border{Child=group,Tag=text,MaxWidth=lastBubbleWidth>0?lastBubbleWidth:250,Margin=new Thickness(0,0,3,7),
+        tools.Children.Add(action);group.Children.Add(NormalChat(tools));
+        var row=new Border{Child=group,Tag=text,MaxWidth=lastBubbleWidth>0?lastBubbleWidth:250,Margin=new Thickness(0,0,3,7),
             HorizontalAlignment=mine?HorizontalAlignment.Right:HorizontalAlignment.Left};
+        return text==null?NormalChat(row):row;
     }
     Brush UserTint(){
+        if(PrivateChat)return Brushes.Transparent;
         var c=ChatInk.Color;
         return new SolidColorBrush(Color.FromArgb((byte)Math.Round(c.A*Curve(.05,.13,.21,1.6)),c.R,c.G,c.B));
     }
@@ -77,7 +79,7 @@ partial class WinHelper {
             Text=text,IsReadOnly=true,Focusable=false,IsTabStop=false,IsInactiveSelectionHighlightEnabled=true,
             Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),FontSize=14,
             TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,ContextMenu=null,
-            Foreground=error?SystemInk:ChatInk,FontWeight=Weights[error?systemWeight:chatWeight],SelectionBrush=ColorOf(mine?"#999999":"#A8A8A8"),
+            Foreground=error?SystemInk:messageInk,FontWeight=Weights[error?systemWeight:chatWeight],SelectionBrush=ColorOf(mine?"#999999":"#A8A8A8"),
             SelectionOpacity=.55,Cursor=Cursors.IBeam};
         if(!error)t.Tag=mine;
         var bubble=new Border{Child=t,Background=mine?UserTint():Brushes.Transparent,MaxWidth=Double.PositiveInfinity,

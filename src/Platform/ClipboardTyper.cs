@@ -134,22 +134,51 @@ internal static class ClipboardTyper {
             return target.Same()&&!stop.IsCancellationRequested&&SendInput((uint)keys.Length,keys,40)==keys.Length;
         },progress);
     }
+    // Randomize the rate, not its reciprocal. Punctuation follows the same range.
+    internal static double IntervalMs(TypeProfile profile,double sample){
+        double rate=Math.Max(30,Math.Min(6000,profile.speed));
+        if(profile.human)rate*=1+(sample-.5)*.4;
+        return 60000.0/rate;
+    }
+
+    // At 6000 cpm the whole range falls below a typical 15.6 ms system tick.
+    // Keep the timer local to this job and wake immediately for cancellation.
+    sealed class KeyTimer:WaitHandle {
+        [DllImport("kernel32.dll",EntryPoint="CreateWaitableTimerExW",ExactSpelling=true)]
+        static extern Microsoft.Win32.SafeHandles.SafeWaitHandle CreateTimer(IntPtr attr,IntPtr name,uint flags,uint access);
+        [DllImport("kernel32.dll",ExactSpelling=true)]
+        static extern bool SetWaitableTimer(Microsoft.Win32.SafeHandles.SafeWaitHandle timer,ref long due,int period,IntPtr callback,IntPtr state,bool resume);
+        readonly WaitHandle[] signals;
+        public KeyTimer(CancellationToken stop){
+            const uint highResolution=2,modifyAndWait=0x00100002;
+            SafeWaitHandle=CreateTimer(IntPtr.Zero,IntPtr.Zero,highResolution,modifyAndWait);
+            signals=new WaitHandle[]{stop.WaitHandle,this};
+        }
+        internal bool Elapsed(double ms){
+            long due=-(long)Math.Ceiling(ms*TimeSpan.TicksPerMillisecond);
+            if(!SafeWaitHandle.IsInvalid&&SetWaitableTimer(SafeWaitHandle,ref due,0,IntPtr.Zero,IntPtr.Zero,false))
+                return WaitAny(signals)==1;
+            return !signals[0].WaitOne((int)Math.Ceiling(ms));
+        }
+    }
     internal static string Play(string text,TypeProfile opt,CancellationToken stop,Func<bool> focused,Func<string,bool> emit,Action<int> progress){
-        var timer=Stopwatch.StartNew();double due=0,last=-100;
-        var random=new Random();
+        var timer=Stopwatch.StartNew();long last=-100;
+        var random=opt.human?new Random():null;
         var it=StringInfo.GetTextElementEnumerator(text);
-        while(it.MoveNext()){
-            if(stop.IsCancellationRequested||!focused())return "已停止";
-            string unit=it.GetTextElement();
-            if(!emit(unit))return stop.IsCancellationRequested||!focused()?"已停止":"输入中断";
-            int n=it.ElementIndex+unit.Length;
-            if(timer.ElapsedMilliseconds-last>=50||n==text.Length){progress((int)(n*100L/text.Length));last=timer.ElapsedMilliseconds;}
-            if(n==text.Length)return "已完成";
-            double factor=opt.human?.68+.64*random.NextDouble():1;
-            if(opt.human&&"，。！？；,.!?;\n".IndexOf(unit[0])>=0)factor+=1.3;
-            due=Math.Max(due,timer.Elapsed.TotalMilliseconds-35)+60000.0/opt.speed*factor;
-            int wait=(int)(due-timer.Elapsed.TotalMilliseconds);
-            if(wait>0&&stop.WaitHandle.WaitOne(wait))return "已停止";
+        using(var pacing=new KeyTimer(stop)){
+            while(it.MoveNext()){
+                if(stop.IsCancellationRequested||!focused())return "已停止";
+                string unit=it.GetTextElement();
+                if(!emit(unit))return stop.IsCancellationRequested||!focused()?"已停止":"输入中断";
+                // Never catch up a stalled editor by sending a burst of characters.
+                double next=timer.Elapsed.TotalMilliseconds+IntervalMs(opt,random==null ? .5 : random.NextDouble());
+                int n=it.ElementIndex+unit.Length;
+                if(timer.ElapsedMilliseconds-last>=50||n==text.Length){progress((int)(n*100L/text.Length));last=timer.ElapsedMilliseconds;}
+                if(n==text.Length)return "已完成";
+                double remaining;
+                while((remaining=next-timer.Elapsed.TotalMilliseconds)>0)
+                    if(!pacing.Elapsed(remaining))return "已停止";
+            }
         }
         return "已完成";
     }

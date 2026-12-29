@@ -1,9 +1,9 @@
-﻿# 浮点桌面版 2.3.2 · 云端配置参考（给接收电脑的 Agent）
+﻿# 浮点桌面版 2.3.3 · 云端配置参考（给接收电脑的 Agent）
 
 请在我这台 Windows x64 电脑上配置并验收浮点云端聊天。以下仅为参考，不包含 API Key。保留本地模型、旧连接、聊天和录音。云端请求可能计费，先取得授权，缺少凭证时请我在本机填写。不要从日志、配置文件或其他账户提取密钥。
 
 ## 软件
-已有本版直接使用。否则从 https://github.com/w2697134/FloatingPoint/releases/tag/desktop-v2.3.2 下载 FloatingPoint-Desktop-2.3.2-win-x64.zip 和 SHA256SUMS.txt，校验并完整解压，保留 native。需要 .NET Framework 4.8 和管理员启动。浮点可自动运行模型生成的代码，请只连接可信服务。
+已有本版直接使用。否则从 https://github.com/w2697134/FloatingPoint/releases/tag/desktop-v2.3.3 下载 FloatingPoint-Desktop-2.3.3-win-x64.zip 和 SHA256SUMS.txt，校验并完整解压，保留 native。需要 .NET Framework 4.8 和管理员启动。浮点可自动运行模型生成的代码，请只连接可信服务。
 
 ## 先确认供应商和协议
 按接收方指定的服务商、模型和分组选择接口，以下 DeepSeek 只作参考。使用官方 HTTPS API 地址，不填管理后台，不把密钥发给其他域名。只在用户授权后点击获取模型；返回列表不代表每项都能调用。支持搜索、多选和手填。模型管理中的每个服务只需配置一次密钥。已保存的连接在本机使用 Windows 当前用户加密。

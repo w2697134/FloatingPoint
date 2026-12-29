@@ -77,14 +77,17 @@ partial class WinHelper {
         int v=++hintVersion;
         if(typeBubble==null){
             typeBubble=new FloatWindow("浮点 · 打字",86,26){IsHitTestVisible=false};
-            typeHint=Label("",12);typeHint.Foreground=Brushes.White;typeHint.HorizontalAlignment=HorizontalAlignment.Center;
-            typeBubble.Content=new Border{Child=typeHint,Background=BadgeBrush(),CornerRadius=new CornerRadius(13)};
+            typeHint=new TextBlock{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+                Foreground=Brushes.Gray,FontWeight=FontWeights.Normal};
+            typeBubble.Content=typeHint;
             var h=new WindowInteropHelper(typeBubble).EnsureHandle();
             SetClipStyle(h,-20,ClipStyle(h,-20)|0x20);
         }
         var a=WorkArea();
         typeBubble.Left=Limit(pet.Left+(pet.Width-typeBubble.Width)/2,a.Left,a.Right-typeBubble.Width);
         typeBubble.Top=pet.Top>a.Top+32?pet.Top-30:pet.Top+pet.Height+4;
+        typeHint.FontSize=transient ? 11.5 : 10;
+        typeHint.Opacity=transient ? .8 : .48;
         typeHint.Text=text;
         if(!typeBubble.IsVisible)typeBubble.Show();
         if(!transient)return;

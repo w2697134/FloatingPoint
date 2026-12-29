@@ -41,11 +41,15 @@ partial class WinHelper {
         UpdateVisibility();
         box.Foreground=ChatInk;box.FontWeight=measure.FontWeight=Weights[chatWeight];
         if(cursor!=null)cursor.Fill=ChatInk;
-        welcome.Foreground=ChatInk;welcome.FontWeight=Weights[chatWeight];
+        ApplyMessageColors();
+    }
+    void ApplyMessageColors(){
+        messageInk.Color=PrivateChat?Color.FromRgb(124,126,129):ChatInk.Color;
+        welcome.Foreground=messageInk;welcome.FontWeight=Weights[chatWeight];
         foreach(Border b in messages.Children){
             var t=b.Tag as TextBox;
             if(t!=null&&t.Tag is bool){
-                t.Foreground=ChatInk;t.FontWeight=Weights[chatWeight];
+                t.Foreground=messageInk;t.FontWeight=Weights[chatWeight];
                 if((bool)t.Tag)((Border)((StackPanel)b.Child).Children[0]).Background=UserTint();
             }
         }

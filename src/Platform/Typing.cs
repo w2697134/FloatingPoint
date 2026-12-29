@@ -250,7 +250,7 @@ partial class WinHelper
 
     void StartTyping()
     {
-        if (menu || field == null || !panel.IsVisible) return;
+        if (PrivateChat || menu || field == null || !panel.IsVisible) return;
         if(typeJob!=null)typeJob.Cancel();
         if (!typing) {
             shiftDown = GetAsyncKeyState(0x10) < 0; ctrlDown = GetAsyncKeyState(0x11) < 0;

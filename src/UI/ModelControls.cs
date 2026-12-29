@@ -40,7 +40,7 @@ partial class WinHelper {
         var saved=Connection.Recent(cloud,out id);
         string caption=cloud?"云端":"本地";
         var b=Button("",()=>SwitchLocation(cloud));
-        bool selected=CustomModel&&model==Connection.ActiveId&&IsCloud==cloud;
+        bool selected=CustomModel&&model==Connection.ActiveId&&saved==Endpoint.Active&&id==saved.Model;
         var row=new DockPanel();
         var title=Label((selected?"✓  ":"")+caption,12,Ink,true);
         title.Width=66;
@@ -96,7 +96,7 @@ partial class WinHelper {
         if(!same&&(current!=null||CustomModel)&&!SaveDraft())return;
         try{Connection.Remember(profile,id);}catch{Notice("无法保存模型选择，请检查磁盘权限");return;}
         if(same){StartTyping();return;}
-        if(current!=null&&!LeaveConversation(false))return;
+        if((current!=null||CustomModel)&&!LeaveConversation(false))return;
         Connection.Activate(profile,id);model=Connection.ActiveId;
         effort="off";
         DrawSelectors();Refresh();WebTheme();StartTyping();

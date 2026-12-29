@@ -50,12 +50,12 @@ sealed class LocalChat
         Verification=null;Trials=null;CheckStage=null;
         var sent=new StringBuilder();var held=new StringBuilder();
         Action<string> route=chunk=>{
-            if(CheckStage!=null)return;
+            if(CheckStage!=null){held.Append(chunk);return;}
             held.Append(chunk);
             string part=held.ToString();
             int fence=part.IndexOf("```",StringComparison.Ordinal);
             if(fence>=0){
-                if(fence>0){sent.Append(part,0,fence);append(part.Substring(0,fence));}
+                if(fence>0){sent.Append(part,0,fence);append(part.Substring(0,fence));held.Remove(0,fence);}
                 CheckStage="正在撰写代码";return;
             }
             if(part.EndsWith("`",StringComparison.Ordinal))return;
@@ -65,9 +65,16 @@ sealed class LocalChat
             }
             sent.Append(part);append(part);held.Clear();
         };
-        string answer=await Generate(text,token,windowK,model,effort,route,photos,FocusPrompt);
+        string answer;
+        try{answer=await Generate(text,token,windowK,model,effort,route,photos,FocusPrompt);}
+        catch{
+            // A truncated code block must stay visible but must never reach the compiler.
+            CheckStage=null;
+            if(held.Length!=0)append(held.ToString());
+            throw;
+        }
         if(CheckStage!=null||held.Length>0){
-            string prefix=sent.ToString().TrimStart();
+            string prefix=sent.ToString();
             string tail=answer.StartsWith(prefix,StringComparison.Ordinal)?answer.Substring(prefix.Length):answer;
             string candidate=CodeCheck.Candidate(tail);
             if(candidate!=null){

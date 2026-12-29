@@ -1,6 +1,9 @@
 ﻿using System;
 using System.IO;
 using System.Net.Sockets;
+using System.Net.Http;
+using System.Web.Script.Serialization;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,7 +13,10 @@ using System.Security.Cryptography.X509Certificates;
 internal static class OllamaRuntime {
     internal const string KeepAlive="10m";
     internal const string DefaultUrl="http://127.0.0.1:11434/api";
-    static readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);
+    static readonly SemaphoreSlim ollamaGate=new SemaphoreSlim(1,1),studioGate=new SemaphoreSlim(1,1);
+    static readonly HttpClient probe=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
+        Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=4*1024*1024
+    };
     internal static bool Managed(Uri root){
         return root.Scheme=="http"&&root.Port==11434&&
             (root.Host=="127.0.0.1"||root.Host=="localhost")&&root.AbsolutePath.TrimEnd('/')=="/api";
@@ -59,11 +65,39 @@ internal static class OllamaRuntime {
             throw new ApplicationException("无法确认 "+(studio?"lms":"Ollama")+" 官方签名，请手动启动服务。");
         }finally{Marshal.DestroyStructure(ptr,typeof(SignedFile));Marshal.FreeHGlobal(ptr);}
     }
-    static async Task<bool> Listening(int port,CancellationToken token){
-        using(var tcp=new TcpClient())
-        using(token.Register(tcp.Close)){
-            try{await tcp.ConnectAsync("127.0.0.1",port).ConfigureAwait(false);return true;}
-            catch(SocketException ex){token.ThrowIfCancellationRequested();if(ex.SocketErrorCode==SocketError.ConnectionRefused)return false;throw;}
+    // Check the engine before sending a private chat to a well-known port.
+    // A non-Ollama/LM Studio process on that port must not trigger a second launch.
+    internal static async Task<bool> Ready(HttpClient http,Uri root,bool studio,CancellationToken token,string localModel=null,string key=null){
+        var path=studio?"/v1/models":"/api/tags";
+        string engine=studio?"LM Studio":"Ollama";
+        try{
+            using(var request=new HttpRequestMessage(HttpMethod.Get,new Uri(root,path))){
+                if(!String.IsNullOrWhiteSpace(key))request.Headers.Add("Authorization","Bearer "+key);
+                using(var res=await http.SendAsync(request,token).ConfigureAwait(false)){
+                    int status=(int)res.StatusCode;
+                    if(status==401||status==403)throw new ApplicationException(engine+" 拒绝访问，请核对本机服务密钥。");
+                    if(!res.IsSuccessStatusCode)throw new ApplicationException(engine+" 服务检查失败 · HTTP "+status+"，请核对端口。");
+                    var text=await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    Dictionary<string,object> json=null;
+                    try{json=new JavaScriptSerializer{MaxJsonLength=4194304}.DeserializeObject(text) as Dictionary<string,object>;}
+                    catch(ArgumentException){}catch(InvalidOperationException){}
+                    object value;
+                    if(json!=null&&json.TryGetValue(studio?"data":"models",out value)&&value is object[]){
+                        if(!studio&&localModel!=null&&Endpoint.RemoteAlias((object[])value,localModel))
+                            throw new ApplicationException("该模型由 Ollama 转发到云端，已停止发送。请在模型管理重新获取模型并确认。");
+                        return true;
+                    }
+                    throw new ApplicationException("端口 "+root.Port+" 未返回有效的 "+engine+" 响应，请检查服务。");
+                }
+            }
+        }catch(HttpRequestException ex){
+            token.ThrowIfCancellationRequested();
+            var socket=ex.GetBaseException() as SocketException;
+            if(socket!=null&&socket.SocketErrorCode==SocketError.ConnectionRefused)return false;
+            throw new ApplicationException(engine+" 连接异常，请检查端口 "+root.Port+"。");
+        }catch(OperationCanceledException){
+            token.ThrowIfCancellationRequested();
+            throw new ApplicationException(engine+" 未及时响应，请检查本机服务。");
         }
     }
     static async Task Launch(bool studio,CancellationToken token){
@@ -74,7 +108,8 @@ internal static class OllamaRuntime {
         info.EnvironmentVariables.Remove("DEEPSEEK_API_KEY");
         using(Process.Start(info)){}
     }
-    internal static async Task StartOnce(Func<CancellationToken,Task<bool>> check,Func<CancellationToken,Task> launch,CancellationToken token){
+    internal static async Task StartOnce(Func<CancellationToken,Task<bool>> check,Func<CancellationToken,Task> launch,CancellationToken token,bool studio=false){
+        var gate=studio?studioGate:ollamaGate;
         await gate.WaitAsync(token).ConfigureAwait(false);
         try{
             if(await check(token).ConfigureAwait(false))return;
@@ -83,7 +118,8 @@ internal static class OllamaRuntime {
             var clock=Stopwatch.StartNew();
             while(clock.Elapsed.TotalSeconds<20){
                 await Task.Delay(300,token).ConfigureAwait(false);
-                if(await check(token).ConfigureAwait(false))return;
+                try{if(await check(token).ConfigureAwait(false))return;}
+                catch(ApplicationException){if(clock.Elapsed.TotalSeconds>=18)throw;}
             }
             throw new ApplicationException("本机服务启动超时，请在对应应用中检查服务状态。");
         }finally{gate.Release();}
@@ -91,8 +127,8 @@ internal static class OllamaRuntime {
     internal static bool ManagedStudio(Uri root){
         return root.Scheme=="http"&&root.Port==1234&&(root.Host=="127.0.0.1"||root.Host=="localhost")&&root.AbsolutePath.TrimEnd('/')=="/v1";
     }
-    internal static Task Ensure(Uri root,CancellationToken token,bool studio=false){
+    internal static Task Ensure(Uri root,CancellationToken token,bool studio=false,string localModel=null,string key=null){
         if(!(studio?ManagedStudio(root):Managed(root)))return Task.FromResult(0);
-        return StartOnce(t=>Listening(root.Port,t),t=>Launch(studio,t),token);
+        return StartOnce(t=>Ready(probe,root,studio,t,localModel,key),t=>Launch(studio,t),token,studio);
     }
 }

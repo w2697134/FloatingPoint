@@ -14,8 +14,13 @@ using System.Collections.Generic;
 
 sealed class TestTransport:HttpMessageHandler{
     public string reply,request;public int requests;
+    public string errorOnce;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken ct){
-        requests++;request=await r.Content.ReadAsStringAsync();
+        requests++;request=r.Content==null?r.RequestUri.AbsolutePath:await r.Content.ReadAsStringAsync();
+        if(errorOnce!=null){
+            var message=errorOnce;errorOnce=null;
+            return new HttpResponseMessage(HttpStatusCode.BadRequest){Content=new StringContent(message)};
+        }
         return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(reply)};
     }
 }
@@ -83,7 +88,7 @@ partial class WinHelper{
             int fixes=0;
             string src="```java\npublic class Main { public static void main(String[] a){ System.out.println(7); } }\n```";
             await compiler.Verify("Java",src.Replace("7);","7)"),e=>{fixes++;return Task.FromResult(src);},CancellationToken.None);
-            Check(fixes==1&&compiler.Status=="编译通过 · 样例未测 · 修正 1 次","compile repair without sample");
+            Check(fixes==1&&compiler.Status=="编译通过 · 样例未测 · 修正 1 次","compile repair without sample: "+compiler.Status+" ("+fixes+")");
             var steps=new List<string>();
             var real=new CodeCheck{Stage=steps.Add,Extract=audit=>Task.FromResult(sample)};
             await real.Verify(plan,candidate,m=>Task.FromResult(""),CancellationToken.None);
@@ -168,7 +173,136 @@ partial class WinHelper{
         Check(ShortcutModifiers==0x4003&&TypeToggle!=VoiceKey,"typing shortcut modifiers");
 
     }
+    async Task StreamChecks(){
+        var wire=new TestTransport();
+        using(var client=new HttpClient(wire)){
+            var data=new List<object>{new{role="user",content="test"}};
+            var ep=new Endpoint{Protocol="OpenAI",Model="basic",Url="https://example.org/v1",TestClient=client};
+            Func<Task<string>> send=()=>ep.Send("test",data,16,"off",delegate{},CancellationToken.None);
+            string frame="data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n";
+            var cases=new[]{
+                new[]{"OpenAI",frame,"中断"},
+                new[]{"OpenAI",frame+"data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n","长度"},
+                new[]{"OpenAI",frame+"data: {\"choices\":[{\"finish_reason\":\"content_filter\"}]}\n","终止"},
+                new[]{"OpenAI Responses","data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n","中断"},
+                new[]{"Sub2API · Responses","data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n","长度"},
+                new[]{"Gemini","data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n","长度"},
+                new[]{"Anthropic","data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n","中断"},
+                new[]{"Anthropic","data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n","长度"}
+            };
+            foreach(var entry in cases){
+                ep.Protocol=entry[0];wire.reply=entry[1];bool failed=false;
+                try{await send();}catch(ApplicationException ex){failed=ex.Message.Contains(entry[2]);}
+                Check(failed,"reject truncated "+entry[0]+" "+entry[2]);
+            }
+            var valid=new[]{
+                new[]{"OpenAI",frame+"data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n"},
+                new[]{"OpenAI","{\"choices\":[{\"message\":{\"content\":\"partial\"}}]}\n"},
+                new[]{"OpenAI Responses","data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\ndata: {\"type\":\"response.completed\"}\n"},
+                new[]{"Sub2API · Responses","{\"status\":\"completed\",\"output\":[{\"content\":[{\"type\":\"output_text\",\"text\":\"partial\"}]}]}\n"},
+                new[]{"Gemini","data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]},\"finishReason\":\"STOP\"}]}\n"},
+                new[]{"Anthropic","data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"partial\"}}\n\ndata: {\"type\":\"message_stop\"}\n"}
+            };
+            foreach(var entry in valid){
+                ep.Protocol=entry[0];wire.reply=entry[1];Check(await send()=="partial","accept complete "+entry[0]);
+            }
+            var chat=new LocalChat(client);
+            wire.reply="data: {\"choices\":[{\"delta\":{\"content\":\"  Beginning\\n```python\\nprint(3)\"}}]}\n";
+            string received="";int count=wire.requests;
+            bool interrupted=false;
+            try{await chat.Ask("question",CancellationToken.None,16,"test-cloud","off",s=>received+=s);}
+            catch(ApplicationException){interrupted=true;}
+            Check(interrupted&&received=="  Beginning\n```python\nprint(3)"&&chat.Verification==null&&wire.requests==count+1,"keep truncated code without execution");
+            wire.reply=frame+"data: [DONE]\n";
+            await chat.Ask("next",CancellationToken.None,16,"test-cloud","off",delegate{});
+            Check(!wire.request.Contains("Beginning"),"exclude partial from history");
+            ep.Protocol="Ollama";ep.Url=OllamaRuntime.DefaultUrl;
+            wire.reply="{\"message\":{\"content\":\"ok\"},\"done\":true}\n";
+            wire.errorOnce="model does not support thinking";count=wire.requests;
+            Check(await send()=="ok"&&wire.requests==count+2&&!wire.request.Contains("\"think\""),"retry unsupported think off once");
+            ep.Model="smart";
+            await ep.Send("test",data,16,"on",delegate{},CancellationToken.None);
+            Check(wire.request.Contains("\"think\":true"),"capabilities isolated between models");
+            ep.Model="basic";
+            await ep.Send("test",data,16,"on",delegate{},CancellationToken.None);
+            Check(wire.request.Contains("\"think\":true"),"explicit thinking is never silently removed");
+            wire.errorOnce="invalid context when using format";count=wire.requests;
+            try{await ep.Send("test",data,16,"off",delegate{},CancellationToken.None,null,CodeCheck.Schema());}catch(ApplicationException){}
+            Check(wire.requests==count+1,"do not retry unrelated 400");
+        }
+        Console.WriteLine("Stream termination, recovery and parameter isolation OK");
+    }
+    async Task HealthChecks(){
+        var root=new Uri(OllamaRuntime.DefaultUrl);
+        var mock=new TestTransport{reply="not a server"};
+        using(var http=new HttpClient(mock)){
+            int launches=0;bool rejected=false;
+            try{await OllamaRuntime.StartOnce(t=>OllamaRuntime.Ready(http,root,false,t),t=>{launches++;return Task.FromResult(0);},CancellationToken.None);}
+            catch(ApplicationException){rejected=true;}
+            Check(rejected&&launches==0&&mock.request=="/api/tags","wrong service rejected before chat");
+            mock.reply="{\"models\":[{\"name\":\"my-local\"},{\"name\":\"alias:latest\",\"remote_host\":\"https://example.org\"}]}";
+            Check(await OllamaRuntime.Ready(http,root,false,CancellationToken.None,"my-local"),"native Ollama service ready");
+            rejected=false;
+            try{await OllamaRuntime.Ready(http,root,false,CancellationToken.None,"alias");}catch(ApplicationException){rejected=true;}
+            Check(rejected,"remote alias cannot take over local history");
+            mock.reply="{\"data\":[]}";
+            Check(await OllamaRuntime.Ready(http,new Uri("http://localhost:1234/v1"),true,CancellationToken.None)&&mock.request=="/v1/models","LM Studio health path");
+            mock.reply="{}";bool wrong=false;
+            try{await OllamaRuntime.Ready(http,root,false,CancellationToken.None);}catch(ApplicationException){wrong=true;}
+            Check(wrong,"wrong local service does not receive a prompt");
+        }
+        var profile=new Endpoint{Protocol="Ollama",Url=root.AbsoluteUri,Model="on-device",Models=new List<string>{"on-device","hosted"},RemoteModels=new List<string>{"hosted"}};
+        Connection.StoreProfile(profile,null);
+        var previous=Connection.LoadDefault();
+        string id;
+        Check(Connection.Recent(true,out id)!=null&&id=="hosted","remote metadata survives restart");
+        Connection.Activate(Endpoint.Active,"hosted");
+        var payload=new Dictionary<string,object>();
+        Endpoint.Active.ApplyLifetime(payload);
+        Check(!Endpoint.Active.LocalService&&payload.Count==0,"no lifetime for remote alias");
+        var updated=new Endpoint{Protocol="Ollama",Url=root.AbsoluteUri,Model="on-device",RemoteModels=new List<string>{"on-device"}};
+        Connection.StoreProfile(updated,Endpoint.Active);
+        Check(!Connection.RestoreModel(previous),"changing execution location blocks old history");
+        Connection.Remove(updated);
+        var config=Path.Combine(Endpoint.Root,"connection.bin");
+        File.WriteAllText(config,"broken-test-data");
+        Check(Connection.LoadDefault()==""&&Endpoint.Active==null,"no stale endpoint after failed load");
+        Connection.StoreProfile(profile,null);
+        Check(Directory.GetFiles(Endpoint.Root,"connection.bin.*.bak").Length==1,"keep damaged settings before reconfiguration");
+        Connection.Remove(profile);
+        Console.WriteLine("Local readiness, cloud aliases, configuration recovery OK");
+    }
+    async Task ChatRoundTrip(){
+        var local=new Endpoint{Protocol="Ollama",Url=OllamaRuntime.DefaultUrl,Model=Environment.GetEnvironmentVariable("FLOAT_TEST_MODEL_ID")};
+        Connection.StoreProfile(local,null);
+        model=Connection.ActiveId;
+        try{
+            windowK=16;effort="off";box.Text="Reply only OK";
+            Submit();
+            for(int i=0;i<600&&pending!=null;i++)await Task.Delay(150);
+            Check(pending==null&&current!=null&&current.rows.Count==2,"real chat finished");
+            var row=current.rows[1];
+            Check(!row.error&&!row.incomplete&&row.text.Contains("OK"),"real chat text arrived");
+            var persisted=Store.Read(Store.FileFor(current.id));
+            Check(persisted.rows[1].text==row.text,"real chat text persisted");
+            bool rendered=false;
+            for(int i=0;i<30&&!rendered;i++){
+                await Task.Delay(100);
+                rendered=await pane.Inspect("document.querySelectorAll('article').length===2 && document.querySelector('article:last-of-type').innerText.includes('OK')")=="true";
+            }
+            Check(rendered,"real reply visible in WebView");
+            Console.WriteLine("Real UI submission, model reply, persisted and rendered OK");
+            string path=Store.FileFor(current.id);
+            NewSession();await Task.Delay(250);
+            File.Delete(path);
+        }finally{
+            if(pending!=null)pending.Cancel();
+            Connection.Remove(local);model=Connection.ActiveId;
+        }
+    }
     async Task ProviderChecks(){
+        await HealthChecks();
+        await StreamChecks();
         string localRef=Connection.Reference(true),cloudRef=Connection.Reference(false);
         Check(localRef.Contains("http://127.0.0.1:11434/api")&&localRef.Contains("keep_alive")&&localRef.Contains("10m")&&localRef.Contains("16384")&&!localRef.Contains("DEEPSEEK_API_KEY"),"local reference");
         Check(cloudRef.Contains("https://api.deepseek.com/v1")&&cloudRef.Contains("API Key")&&cloudRef.Contains("Responses")&&!cloudRef.Contains("127.0.0.1"),"cloud reference");
@@ -215,6 +349,7 @@ partial class WinHelper{
                     var models=(System.Windows.Forms.ComboBox)f.Controls["model"];
                     if(++ticks>70){f.Close();return;}
                     if(models.Items.Count==0||f.Controls["capabilities"].Text.Length==0)return;
+                    timer.Stop();
                     detected=f.Controls["capabilities"].Text.Contains("识图");
                     Console.WriteLine("First run "+models.Items.Count+" / "+f.Controls["capabilities"].Text);
                     using(var bitmap=new System.Drawing.Bitmap(f.Width,f.Height)){
@@ -330,8 +465,36 @@ partial class WinHelper{
               (ex&0x08000008)==0x08000008,label+" topmost and no activation");
         Check(Privacy.IsHidden(h),label+" capture exclusion");
     }
+    // Observe actual activation events, including transient activation between snapshots.
+    sealed class FocusProbe:IDisposable {
+        delegate void Callback(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,Callback callback,uint pid,uint tid,uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool UnhookWinEvent(IntPtr hook);
+        [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowThreadProcessId")]
+        static extern uint WindowOwner(IntPtr hwnd,out uint pid);
+        readonly uint self=(uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        readonly Callback onActivation;
+        readonly IntPtr hook,start;
+        readonly uint startId;
+        int activated;
+        public FocusProbe(){
+            onActivation=(h,e,w,o,c,t,ms)=>{activated++;};
+            hook=SetWinEventHook(3,3,IntPtr.Zero,onActivation,self,0,0);
+            if(hook==IntPtr.Zero)throw new Exception("Cannot observe foreground changes");
+            start=GetForegroundWindow();WindowOwner(start,out startId);
+        }
+        public void Verify(string stage){
+            var end=GetForegroundWindow();
+            uint owner;WindowOwner(end,out owner);
+            Console.WriteLine("Focus {0} same={1}, start={2}, end={3}, app={4}, app activations={5}",stage,start==end,startId,owner,self,activated);
+            if(activated!=0||owner==self||startId==self)throw new Exception(stage+" activated the app");
+        }
+        public void Dispose(){UnhookWinEvent(hook);GC.KeepAlive(onActivation);}
+    }
     async Task OverlayChecks(){
-        var fg=GetForegroundWindow();
+        using(var focus=new FocusProbe()){
         CheckOverlay(panel,"chat");
         var content=new Border{Width=12,Height=12,Background=Brushes.Transparent};
         var popup=new System.Windows.Controls.Primitives.Popup{
@@ -388,11 +551,13 @@ partial class WinHelper{
             HidePanel();Check(voiceBadge.IsVisible&&clipClose.IsVisible&&outline.IsVisible,"independent windows");
             voiceBadge.Topmost=false;
             await Task.Delay(60);CheckOverlays();CheckOverlay(voiceBadge,"topmost recovery");
-            Check(GetForegroundWindow()==fg,"tool focus unchanged");
+            focus.Verify("tool windows");
+            Check(!panel.IsActive&&!pet.IsActive&&!voiceBadge.IsActive,"tools stayed inactive");
             TakeClip();ClearClip();await Task.Delay(75);
             Check(clipArea.IsEmpty&&!outline.IsVisible&&!clipClose.IsVisible&&!gripWindow.IsVisible&&pics.Count==0,"cancel pending capture stays closed");
         }finally{
             ClearClip();badgeOpen=false;DrawBadge();Chat();
+        }
         }
     }
     void CardPreview(FrameworkElement card,string file){
@@ -437,12 +602,14 @@ partial class WinHelper{
             File.WriteAllText(Path.Combine(folder,"colors.txt"),"#5B866E\n#01FFFFFF");
             Check(Bootstrap.InitialTint(folder)==unchecked((int)0xff5b866e),"first frame uses saved color");
             LaunchCard.Preview();
-            var initialForeground=GetForegroundWindow();
             var boot=new LaunchCard();
+            using(var focus=new FocusProbe()){
             boot.Begin();
             boot.Current=LaunchCard.Stage.Preferences;
             for(int i=0;i<60&&!boot.shown&&!boot.finished;i++)await Task.Delay(50);
-            Check(boot.shown&&!boot.finished&&GetForegroundWindow()==initialForeground,"launch card nonactivating");
+            focus.Verify("launch");
+            Check(boot.shown&&!boot.finished,"launch card nonactivating");
+            }
             var from=new System.Drawing.Point(-11000,-11000);
             var to=new System.Drawing.Point(-10600,-10800);
             Check(LaunchCard.Center(from,to,0)==from&&LaunchCard.Center(from,to,1010)==to,"landing position");
@@ -481,6 +648,7 @@ partial class WinHelper{
             Check(pet.IsAbove(panel),"dot above chat");
             for(int i=0;i<100&&!webReady&&webFailure==null;i++)await Task.Delay(120);
             Check(webReady,"WebView "+webFailure);
+            if(Environment.GetEnvironmentVariable("FLOAT_TEST_OLLAMA")=="1")await ChatRoundTrip();
             await Preview("empty");
             Check(await pane.Inspect("!document.querySelector('.float-mark') && document.querySelector('.welcome').textContent.includes('有什么想问的')")=="true","welcome without decorative dot");
             var mark=DesktopMark();
@@ -491,7 +659,7 @@ partial class WinHelper{
                 Check(icon!=null,"shell icon");
             }
             await OverlayChecks();
-            var foreground=GetForegroundWindow();
+            using(var focus=new FocusProbe()){
             StartTyping();capsOn=shiftDown=ctrlDown=false;
             Action<int> tap=k=>{OnKey(k,0,true);OnKey(k,0,false);};
             panel.UpdateLayout();
@@ -530,7 +698,8 @@ partial class WinHelper{
             Check(!chinese,"hold does not switch");
             OnKey(0xA0,0,true);OnKey(0xA0,0,true);OnKey(0xA0,0,false);
             Check(chinese,"shift repeat toggles once");
-            Check(GetForegroundWindow()==foreground&&!panel.IsActive,"no activation");
+            focus.Verify("input");
+            Check(!panel.IsActive,"no activation");
             panel.Width=260;await Task.Delay(110);
             box.Text="第一行\r\n第二行";anchor=caret=box.Text.Length;
             Refresh();panel.UpdateLayout();
@@ -539,6 +708,8 @@ partial class WinHelper{
             stable("narrow multiline");
             Check(candidateCard.ActualWidth<=chatPages.ActualWidth&&candidateCard.ActualHeight>0,"narrow candidate bounds");
             tap(27);stable("cancel narrow");
+            focus.Verify("narrow input");
+            }
             panel.Width=336;await Task.Delay(80);
             StopTyping();box.Clear();anchor=caret=0;
             Check((ShortcutModifiers&0x4000)!=0,"no Y auto repeat");

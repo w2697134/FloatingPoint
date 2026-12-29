@@ -97,10 +97,22 @@ sealed partial class Endpoint {
             }
         }
     }
+    internal static bool RemoteEntry(object item){
+        return !String.IsNullOrWhiteSpace(Get(item,"remote_host") as string)||
+               !String.IsNullOrWhiteSpace(Get(item,"remote_model") as string);
+    }
+    internal static bool RemoteAlias(object[] entries,string requested){
+        foreach(var item in entries){
+            var name=Get(item,"name") as string;
+            var id=Get(item,"model") as string;
+            if((requested==name||requested==id||requested+":latest"==name||requested+":latest"==id)&&RemoteEntry(item))return true;
+        }
+        return false;
+    }
     internal async Task<string[]> ListModels(CancellationToken token){
         var root=BaseAddress();
         bool gem=Protocol=="Gemini",ant=Protocol=="Anthropic",oll=Protocol=="Ollama";
-        var ids=new List<string>();
+        var ids=new List<string>();var remote=new List<string>();
         var seen=new HashSet<string>(StringComparer.Ordinal);
         string path=root.AbsoluteUri+(oll?"/tags":"/models");
         string page="";
@@ -128,6 +140,8 @@ sealed partial class Endpoint {
                         }
                         if(String.IsNullOrWhiteSpace(id))continue;
                         if(gem&&id.StartsWith("models/"))id=id.Substring(7);
+                        id=id.Trim();
+                        if(oll&&RemoteEntry(item))remote.Add(id);
                         if(id.Length>0&&seen.Add(id))ids.Add(id);
                     }
                     string next=gem?Get(payload,"nextPageToken") as string:
@@ -137,6 +151,7 @@ sealed partial class Endpoint {
                 }
             }
         }
+        RemoteModels=remote;
         return ids.ToArray();
     }
 }

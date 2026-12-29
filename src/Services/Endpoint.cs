@@ -14,8 +14,10 @@ sealed partial class Endpoint {
     internal HttpClient TestClient;
 #endif
     public bool CloudRelay {get;set;}
+    public List<string> RemoteModels {get;set;}
     internal bool LocalModel(string id){
         if(CloudRelay||!BaseAddress().IsLoopback)return false;
+        if(Protocol=="Ollama"&&RemoteModels!=null&&RemoteModels.Contains(id))return false;
         return !(id??"").EndsWith(":cloud",StringComparison.OrdinalIgnoreCase)&&
                !(id??"").EndsWith("-cloud",StringComparison.OrdinalIgnoreCase);
     }
@@ -65,6 +67,33 @@ sealed partial class Endpoint {
     [ScriptIgnore] public int Input {get;private set;}
     [ScriptIgnore] public int Output {get;private set;}
     readonly HashSet<string> unsupported=new HashSet<string>();
+    string OptionKey(string field){
+        // Compatibility varies between models behind the same URL.
+        return Model+"\n"+field;
+    }
+    static string UnsupportedParameter(Map body,string detail,string effort){
+        var text=detail.ToLowerInvariant();
+        if(!System.Text.RegularExpressions.Regex.IsMatch(text,
+            @"unsupported|unknown|unrecognized|not (?:supported|allowed|permitted|recognized)|does not support|extra_forbidden|extra inputs|unexpected (?:field|argument|parameter)|不支持|未知参数"))
+            return null;
+        foreach(string field in new[]{"stream_options","response_format","generationConfig","format","ttl","think"}){
+            if(!body.ContainsKey(field)||(field=="think"&&effort!="off"))continue;
+            var name=field=="think"?"think(?:ing)?":field=="stream_options"?"stream_options|include_usage":
+                field=="generationConfig"?"generationconfig|responsemimetype":field;
+            if(System.Text.RegularExpressions.Regex.IsMatch(text,@"(?<![a-z0-9_])(?:"+name+@")(?![a-z0-9_])"))return field;
+        }
+        return null;
+    }
+    static void CheckFinish(string reason){
+        switch((reason??"").ToLowerInvariant()){
+            case "length":case "max_tokens":case "max_output_tokens":case "model_context_window_exceeded":
+                throw new ApplicationException("回复达到长度上限，已保留收到的部分。");
+            case "content_filter":case "safety":case "recitation":case "blocked":case "refusal":
+                throw new ApplicationException("服务终止了本次回复，已保留收到的部分。");
+            case "tool_calls":case "function_call":case "tool_use":
+                throw new ApplicationException("模型要求调用工具，请切换到普通聊天模型。");
+        }
+    }
     public async Task<string> Send(string system,List<object> history,int k,string effort,Action<string> emit,CancellationToken token,Action<string> onThought=null,object schema=null){
         var json=new JavaScriptSerializer{MaxJsonLength=80000000};
         bool gem=Protocol=="Gemini",ant=Protocol=="Anthropic",oll=Protocol=="Ollama";
@@ -100,7 +129,7 @@ sealed partial class Endpoint {
 #if FLOAT_TEST
             if(TestClient==null)
 #endif
-            await OllamaRuntime.Ensure(BaseAddress(),token,Protocol=="LM Studio");
+            await OllamaRuntime.Ensure(BaseAddress(),token,Protocol=="LM Studio",LocalService?Model:null,Key);
         }
         ApplyLifetime(body);
         if(oll){body["options"]=schema==null?(object)new{num_ctx=k*1024}:new{num_ctx=k*1024,temperature=0,num_predict=2048};body["think"]=effort=="on";}
@@ -122,7 +151,8 @@ sealed partial class Endpoint {
             if(chat)body["response_format"]=new{type="json_object"};
         }
         if(chat)body["stream_options"]=new{include_usage=true};
-        lock(unsupported)foreach(var field in unsupported)body.Remove(field);
+        lock(unsupported)foreach(var field in new[]{"stream_options","response_format","generationConfig","format","ttl","think"})
+            if((field!="think"||effort=="off")&&unsupported.Contains(OptionKey(field)))body.Remove(field);
         // Retry only explicit unsupported parameters, before any stream data.
         while(true){
         using(var req=new HttpRequestMessage(HttpMethod.Post,Address())){
@@ -145,20 +175,12 @@ sealed partial class Endpoint {
                         try{detail=new string(brief,0,await reader.ReadAsync(brief,0,brief.Length));}catch(IOException){}
                     }
                     int status=(int)res.StatusCode;
-                    string rejected=null;
-                    if(status==400||status==422){
-                        foreach(string field in new[]{"stream_options","response_format","generationConfig","format","ttl","think"})
-                            if(body.ContainsKey(field)&&(field!="think"||effort=="off")&&(detail.IndexOf(field,StringComparison.OrdinalIgnoreCase)>=0||
-                               (field=="stream_options"&&detail.Contains("include_usage"))||
-                               (field=="generationConfig"&&detail.Contains("responseMimeType")))){
-                                rejected=field;break;
-                            }
-                    }
+                    var rejected=(status==400||status==422)?UnsupportedParameter(body,detail,effort):null;
                     if(rejected==null)throw Failure(status,detail,vision);
-                    body.Remove(rejected);lock(unsupported)unsupported.Add(rejected);
+                    body.Remove(rejected);lock(unsupported)unsupported.Add(OptionKey(rejected));
                     continue;
                 }
-                bool complete=!oll;
+                bool complete=false;
                 var answer=new StringBuilder();
                 using(var stream=await res.Content.ReadAsStreamAsync())
                 using(token.Register(stream.Dispose))
@@ -167,12 +189,18 @@ sealed partial class Endpoint {
                         token.ThrowIfCancellationRequested();
                         var line=await StreamReaderGuard.ReadFrame(reader,token);
                         if(line==null)break;
-                        if(line.StartsWith("data:"))line=line.Substring(5).Trim();
-                        if(line=="[DONE]")break;
+                        line=line.Trim();
+                        bool sse=line.StartsWith("data:");
+                        if(sse)line=line.Substring(5).Trim();
+                        if(line=="[DONE]"){if(!oll)complete=true;break;}
                         if(!line.StartsWith("{"))continue;
                         var row=json.DeserializeObject(line);
                         string kind=Get(row,"type") as string;
-                        if(Get(row,"error")!=null||kind=="response.failed"||kind=="error"||kind=="response.incomplete")
+                        if(kind=="response.incomplete"||Object.Equals(Get(row,"status"),"incomplete")){
+                            CheckFinish((Get(row,"response","incomplete_details","reason")??Get(row,"incomplete_details","reason")) as string);
+                            throw new ApplicationException("服务返回的回复不完整。");
+                        }
+                        if(Get(row,"error")!=null||kind=="response.failed"||kind=="error")
                             throw Failure(0,line,vision);
                         var usage=Get(row,"response","usage")??Get(row,"usage")??Get(row,"message","usage")??Get(row,"usageMetadata")??row;
                         Input=Convert.ToInt32(Get(usage,"prompt_tokens")??Get(usage,"input_tokens")??Get(usage,"promptTokenCount")??Get(usage,"prompt_eval_count")??Input);
@@ -199,20 +227,32 @@ sealed partial class Endpoint {
                                 if(!Object.Equals(Get(part,"thought"),true))piece+=fragment;
                                 else if(!String.IsNullOrEmpty(fragment)&&onThought!=null)onThought(fragment);
                             }
-                        }else if(ant)piece=Get(row,"delta","text") as string;
+                        }else if(ant){
+                            piece=Get(row,"delta","text") as string;
+                            if(kind=="message"&&Get(row,"content") is object[]){
+                                foreach(var block in (object[])Get(row,"content"))
+                                    if(Object.Equals(Get(block,"type"),"text"))piece+=Get(block,"text") as string;
+                            }
+                        }
                         else if(oll)piece=Get(row,"message","content") as string;
                         else piece=(Get(row,"choices","0","delta","content")??Get(row,"choices","0","message","content")) as string;
                         if(!String.IsNullOrEmpty(piece)){answer.Append(piece);emit(piece);}
                         if(answer.Length>2000000)throw new ApplicationException("回复过长");
-                        if(oll&&Object.Equals(Get(row,"done"),true)){
-                            if(Object.Equals(Get(row,"done_reason"),"length"))throw new ApplicationException("回复达到长度上限，已保留已生成的部分。");
-                            complete=true;
-                        }
-                        if(kind=="response.completed"||Object.Equals(Get(row,"done"),true)||Object.Equals(Get(row,"type"),"message_stop"))break;
+                        string finish=oll?Get(row,"done_reason") as string:
+                            gem?Get(row,"candidates","0","finishReason") as string:
+                            ant?(Get(row,"delta","stop_reason")??Get(row,"stop_reason")) as string:
+                            Get(row,"choices","0","finish_reason") as string;
+                        CheckFinish(finish);
+                        if(oll)complete=Object.Equals(Get(row,"done"),true);
+                        else if(Responses)complete|=kind=="response.completed"||Object.Equals(Get(row,"status"),"completed");
+                        else if(ant)complete|=kind=="message_stop"||!String.IsNullOrEmpty(finish);
+                        else if(gem)complete|=finish=="STOP";
+                        else complete|=finish=="stop"||(!sse&&Get(row,"choices","0","message")!=null);
+                        if(kind=="response.completed"||oll&&complete||kind=="message_stop")break;
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                if(!complete)throw new ApplicationException("本地回复中断，请检查模型服务。");
+                if(!complete)throw new ApplicationException("回复中断，未收到完成标记。请检查模型服务或网络。");
                 if(answer.Length==0)throw new ApplicationException("没有收到正文，请核对模型与协议。");
                 return answer.ToString();
             }

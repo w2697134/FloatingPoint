@@ -1,6 +1,6 @@
 ﻿# 浮点 · Windows 桌面助手
 
-[下载 2.3.0 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.0/FloatingPoint-Desktop-2.3.0-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.0/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
+[下载 2.3.1 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.1/FloatingPoint-Desktop-2.3.1-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.1/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
 
 保留桌面浮点的普通 AI 聊天、图片问答、Markdown 和公式、样例验证、截图、系统录音、模拟打字和自定义快捷键。没有内置 Agent、转写引擎、模型权重或账号。
 
@@ -13,7 +13,7 @@
 
 ## 模型加载和卸载
 
-按连接地址区分本机回环和远程接口。使用本机代理访问云端时勾选「本机代理转发至云端」。Ollama 的 :cloud 和 -cloud 模型按云端处理。程序不会把本地请求自动改投其他服务。
+按连接地址区分本机回环和远程接口。使用本机代理访问云端时勾选「本机代理转发至云端」。Ollama 的 :cloud、-cloud 以及模型列表中标有 remote_host 或 remote_model 的别名按云端处理。默认本机端口会先核对服务响应；原本地模型变成远端别名时，程序停止发送，需重新获取模型确认。程序不会把本地请求自动改投其他服务。
 
 | 使用场景 | 选择 | 地址与驻留 |
 | --- | --- | --- |
@@ -27,6 +27,12 @@
 [本地详细参考](src/reference/LOCAL.md) · [云端详细参考](src/reference/CLOUD.md)
 
 首次没有预选供应商或指定模型。配置参考中的参数只作示例。模型管理和编辑页均可点「复制本地参考」或「复制云端参考」，将不含个人信息的内置说明发给外部助手。
+
+## 2.3.1 兼容性修复
+
+- 识别断流与长度上限，保留已收到的内容。未完成的代码不交给编译器，也不进入后续对话。
+- 同一供应商的不同模型分别记录可用参数，避免一个模型影响其他模型。不会因一次关闭思考失败而丢弃后续开启请求。
+- 读取连接配置失败后，重新保存前会保留原加密文件。启动默认模型与本地、云端快捷入口独立记录。
 
 ## 快捷键
 

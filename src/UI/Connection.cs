@@ -38,10 +38,13 @@ static partial class Connection {
             f.Controls.Add(button);
         }
     }
+    static bool unreadable;
     internal static string LoadDefault(){
+        unreadable=false;
+        groups=new List<Endpoint>();Endpoint.Active=null;recentLocal=recentCloud=null;
         if(!File.Exists(FileName))return "";
         try{Endpoint.Active=LoadSaved();return ActiveId;}
-        catch(Exception ex){RunLog.Error("模型管理配置读取失败",ex);return "";}
+        catch(Exception ex){unreadable=true;RunLog.Error("模型管理配置读取失败",ex);return "";}
     }
     internal static string ActiveId {get{return Endpoint.Active==null?"":"custom/"+Endpoint.Active.ProviderId+"/"+Endpoint.Active.Model;}}
     internal static bool IsCustom(string id){return id!=null&&id.StartsWith("custom/",StringComparison.Ordinal);}
@@ -56,8 +59,12 @@ static partial class Connection {
         }
         return false;
     }
-    internal static async Task<string[]> Probe(string name,CancellationToken token){
-        try{return await new Endpoint{Protocol=name,Url=Endpoint.Defaults[name]}.ListModels(token);}
+    internal static async Task<Endpoint> Probe(string name,CancellationToken token){
+        try{
+            var e=new Endpoint{Protocol=name,Url=Endpoint.Defaults[name]};
+            e.Models=new List<string>(await e.ListModels(token));
+            return e;
+        }
         catch{return null;}
     }
     static void CheckKey(Endpoint old,Endpoint e){
@@ -114,21 +121,32 @@ static partial class Connection {
             f.Controls.Add(details);
             int revision=0,inspectId=0;
             bool applying=false;
-            Action<string[]> fill=ids=>{
+            List<string> remote=null;
+            Action<Endpoint,string[]> fill=(service,ids)=>{
+                remote=service.RemoteModels;
+                if(service.Protocol=="Ollama"&&service.BaseAddress().IsLoopback&&!service.CloudRelay){
+                    var ordered=new List<string>();
+                    foreach(string name in ids)if(service.LocalModel(name))ordered.Add(name);
+                    foreach(string name in ids)if(!service.LocalModel(name))ordered.Add(name);
+                    ids=ordered.ToArray();
+                }
                 string previous=model.Text;
                 model.Items.Clear();model.Items.AddRange(ids);
                 model.Text=previous.Length==0&&ids.Length>0?ids[0]:previous;
                 chooser.Fill(ids);
                 tip.Text=ids.Length==0?"暂无模型，可手填":ids.Length+" 个模型";
             };
-            Func<Endpoint> current=()=>new Endpoint{CloudRelay=relay.Checked,Protocol=proto.Text,Url=url.Text.Trim(),Key=key.Text.Trim(),Model=model.Text.Trim()};
+            Func<Endpoint> current=()=>new Endpoint{RemoteModels=remote,CloudRelay=relay.Checked,Protocol=proto.Text,Url=url.Text.Trim(),Key=key.Text.Trim(),Model=model.Text.Trim()};
             Action inspect=async delegate{
                 int request=++inspectId;
                 details.Text="";
                 if(!model.Enabled||String.IsNullOrWhiteSpace(model.Text))return;
                 var e=current();
                 try{
-                    if(!e.LocalService){details.Text="云端 · 以服务商实际支持为准";return;}
+                    if(!e.LocalService){
+                        details.Text=e.BaseAddress().IsLoopback?"本机接口 · 转发至云端":"云端 · 以服务商实际支持为准";
+                        return;
+                    }
                     if(e.Protocol!="Ollama"&&e.Protocol!="LM Studio"){details.Text="本机接口 · 驻留由服务端管理";return;}
                     await Task.Delay(320);
                     if(request!=inspectId||f.IsDisposed||!model.Enabled)return;
@@ -148,21 +166,21 @@ static partial class Connection {
                         if(first){
                             var both=await Task.WhenAll(Probe("Ollama",timeout.Token),Probe("LM Studio",timeout.Token));
                             if(f.IsDisposed||ticket!=revision)return;
-                            bool studio=(both[0]==null||both[0].Length==0)&&
-                                (both[1]!=null&&both[1].Length>0||both[0]==null&&both[1]!=null||
+                            bool studio=(both[0]==null||both[0].Models.Count==0)&&
+                                (both[1]!=null&&both[1].Models.Count>0||both[0]==null&&both[1]!=null||
                                 both[0]==null&&both[1]==null&&!OllamaRuntime.Installed(false)&&OllamaRuntime.Installed(true));
                             if(model.Text.Length>0)return;
                             if(studio){applying=true;proto.SelectedItem="LM Studio";applying=false;}
                             var found=both[studio?1:0];
-                            if(found!=null)fill(found);
+                            if(found!=null)fill(found,found.Models.ToArray());
                             tip.Text=found==null?(OllamaRuntime.Installed(studio)?"已安装 · 点获取模型启动":"未检测到服务，可手填"):
-                                found.Length==0?"已连接 · 暂无模型":proto.Text+" · "+found.Length+" 个模型";
-                            if(both[0]!=null&&both[1]!=null)tip.Text="Ollama "+both[0].Length+" · LM Studio "+both[1].Length;
+                                found.Models.Count==0?"已连接 · 暂无模型":proto.Text+" · "+found.Models.Count+" 个模型";
+                            if(both[0]!=null&&both[1]!=null)tip.Text="Ollama "+both[0].Models.Count+" · LM Studio "+both[1].Models.Count;
                         }else{
                             var e=current();CheckKey(old,e);
-                            if((e.Protocol=="Ollama"||e.Protocol=="LM Studio")&&!e.CloudRelay)await OllamaRuntime.Ensure(e.BaseAddress(),timeout.Token,e.Protocol=="LM Studio");
+                            if((e.Protocol=="Ollama"||e.Protocol=="LM Studio")&&!e.CloudRelay)await OllamaRuntime.Ensure(e.BaseAddress(),timeout.Token,e.Protocol=="LM Studio",null,e.Key);
                             var ids=await e.ListModels(timeout.Token);
-                            if(!f.IsDisposed&&ticket==revision){fill(ids);inspect();}
+                            if(!f.IsDisposed&&ticket==revision){fill(e,ids);inspect();}
                         }
                     }
                 }catch(Exception ex){
@@ -177,7 +195,7 @@ static partial class Connection {
             };
             EventHandler changed=delegate{
                 if(applying)return;
-                revision++;scan.Enabled=true;tip.Text="";model.Items.Clear();chooser.ClearDiscovered();
+                revision++;inspectId++;remote=null;details.Text="";scan.Enabled=true;tip.Text="";model.Items.Clear();chooser.ClearDiscovered();
             };
             url.TextChanged+=delegate{
                 Uri u;
@@ -198,19 +216,20 @@ static partial class Connection {
                             var found=await Probe(service,cts.Token);
                             if(ticket!=revision||f.IsDisposed||model.Text.Length>0)return;
                             if(found==null)tip.Text=OllamaRuntime.Installed(service=="LM Studio")?"已安装 · 点获取模型启动":"未检测到服务";
-                            else fill(found);
+                            else fill(found,found.Models.ToArray());
                         }
                     };
                     check();
                 }
             };
             proto.SelectedItem=old!=null?old.Protocol:cloud==true?"OpenAI":"Ollama";
-            if(old!=null){url.Text=old.Url;relay.Checked=old.CloudRelay;key.Text=old.Key;model.Text=old.Preferred??old.Model;chooser.Restore(old);}
+            if(old!=null){url.Text=old.Url;relay.Checked=old.CloudRelay;key.Text=old.Key;remote=old.RemoteModels;model.Text=old.Preferred??old.Model;chooser.Restore(old);}
             f.Shown+=delegate{
                 if(old==null){if(cloud!=true)detect(true);}
                 else if(!old.CloudRelay&&(proto.Text=="Ollama"||proto.Text=="LM Studio")&&old.BaseAddress().IsLoopback)detect(false);
             };
             var info=new Label{Text="只测试首选模型。云端请求可能计费。",Left=25,Top=344,Width=404,Height=45,ForeColor=Color.DimGray};
+            if(unreadable)info.Text="原配置无法读取，保存新配置前将保留加密备份。";
             var go=new Button{Text="测试并保存",Left=163,Top=395,Width=263,Height=42,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(36,42,54),ForeColor=Color.White};
             var vision=new Button{Text="测试识图",Left=28,Top=395,Width=125,Height=42};
             foreach(var b in new[]{scan,vision}){
@@ -219,7 +238,7 @@ static partial class Connection {
             f.Controls.AddRange(new Control[]{info,vision,go});
             ReferenceButtons(f,28,452,398,44);
             f.Controls.Add(new Label{Text="可直接发给 Agent · 不含密钥",Left=28,Top=501,Width=398,Height=25,ForeColor=Color.DimGray,TextAlign=ContentAlignment.MiddleCenter});
-            foreach(var c in fields)c.TextChanged+=delegate{info.Text="只测试首选模型。云端请求可能计费。";};
+            foreach(var c in fields)c.TextChanged+=delegate{info.Text=unreadable?"原配置无法读取，保存前将保留加密备份。":"只测试首选模型。云端请求可能计费。";};
             var stop=new CancellationTokenSource();
             f.FormClosing+=delegate{stop.Cancel();};
             EventHandler test=async (sender,args)=>{
@@ -227,6 +246,8 @@ static partial class Connection {
                 var e=current();
                 try{
                     CheckKey(old,e);
+                    if(e.Protocol=="Ollama"&&e.BaseAddress().IsLoopback&&!e.LocalService&&!e.CloudRelay&&cloud==null&&
+                        MessageBox.Show(f,"所选模型将通过 Ollama 向云端发送测试请求，继续吗？","确认云端请求",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                     if(cloud.HasValue&&e.LocalService==cloud.Value)
                         throw new ApplicationException(cloud.Value?"请填写云端地址，或勾选本机代理转发。":"请使用本机地址并选择本地模型。");
                     revision++;scan.Enabled=false;tip.Text="";

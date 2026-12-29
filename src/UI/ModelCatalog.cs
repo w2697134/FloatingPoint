@@ -74,22 +74,28 @@ static partial class Connection {
         return result[0];
     }
     static Endpoint Snapshot(Endpoint e){
-        return new Endpoint{CloudRelay=e.CloudRelay,ProviderId=e.ProviderId,Label=e.Label,Protocol=e.Protocol,Url=e.Url,Key=e.Key,Model=e.Preferred,Models=e.Models};
+        return new Endpoint{RemoteModels=e.RemoteModels,CloudRelay=e.CloudRelay,ProviderId=e.ProviderId,Label=e.Label,Protocol=e.Protocol,Url=e.Url,Key=e.Key,Model=e.Preferred,Models=e.Models};
     }
     static void Persist(List<Endpoint> next){Persist(next,recentLocal,recentCloud);}
     static void Persist(List<Endpoint> next,string local,string cloud){
         local=ValidRef(next,local,false);cloud=ValidRef(next,cloud,true);
         if(next.Count==0)throw new ApplicationException("请先添加另一个供应商。");
         var root=Snapshot(next[0]);
-        var raw=json.Serialize(new{RecentLocal=local,RecentCloud=cloud,root.CloudRelay,root.ProviderId,root.Protocol,root.Url,root.Key,root.Model,root.Models,root.Label,
+        var raw=json.Serialize(new{RecentLocal=local,RecentCloud=cloud,root.RemoteModels,root.CloudRelay,root.ProviderId,root.Protocol,root.Url,root.Key,root.Model,root.Models,root.Label,
             Saved=next.Skip(1).Select(Snapshot).ToArray()});
         Directory.CreateDirectory(Endpoint.Root);
+        if(unreadable&&File.Exists(FileName)){
+            File.Copy(FileName,FileName+"."+Guid.NewGuid().ToString("N")+".bak");
+            unreadable=false;
+        }
         AtomicFile.Write(FileName,ProtectedData.Protect(Encoding.UTF8.GetBytes(raw),null,DataProtectionScope.CurrentUser));
         groups=next;recentLocal=local;recentCloud=cloud;
     }
     internal static void StoreProfile(Endpoint e,Endpoint original){
         Normalize(e);
-        e.ProviderId=original!=null&&SameProvider(original,e)?original.ProviderId:Guid.NewGuid().ToString("N");
+        if(e.RemoteModels!=null)e.RemoteModels=e.RemoteModels.Where(e.Models.Contains).Distinct().ToList();
+        var reclassified=original!=null&&e.Models.Any(id=>original.Models.Contains(id)&&original.LocalModel(id)!=e.LocalModel(id));
+        e.ProviderId=original!=null&&!reclassified&&SameProvider(original,e)?original.ProviderId:Guid.NewGuid().ToString("N");
         var next=new List<Endpoint>(groups);
         int idx=original==null?-1:next.IndexOf(original);
         if(original!=null&&idx<0)throw new ApplicationException("连接已更改，请重新打开。");

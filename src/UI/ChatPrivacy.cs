@@ -17,6 +17,20 @@ partial class WinHelper {
     void UpdateChatSurface(){
         if(chatFrame!=null)chatFrame.Background=PrivateChat&&subpage==null?ColorOf("#01808080"):paper;
     }
+    TextBlock privateHint;
+    void UpdatePrivateHint(){
+        if(privateHint==null)return;
+        int count=attached.Count+documents.Count+pics.Count;
+        // Never submit an attachment without a visible indication, even with the tray hidden.
+        string text=count>0?"附件 × "+count:pending!=null?"…":"";
+        privateHint.Text=text;
+        privateHint.Visibility=PrivateChat&&text.Length>0?Visibility.Visible:Visibility.Collapsed;
+    }
+    static readonly Brush privateRim=ColorOf("#54808080"),privateActiveRim=ColorOf("#84808080");
+    void UpdateComposerRim(){
+        if(composer==null)return;
+        composer.BorderBrush=PrivateChat?(typing?privateActiveRim:privateRim):(typing?activeRim:rim);
+    }
     void ToggleChatPrivacy(){
         if(subpage!=null||menu)return;
         bool hide=!PrivateChat;
@@ -30,7 +44,7 @@ partial class WinHelper {
                 if(top+row.ActualHeight>0){anchorRow=row;break;}
             }
         }
-        CloseCapacity();StopTyping();
+        CloseCapacity();
         chatActions.Visibility=hide?Visibility.Collapsed:Visibility.Visible;
         // Reserve the close button's slot so the eye never moves.
         chatDismiss.Visibility=hide?Visibility.Hidden:Visibility.Visible;
@@ -38,12 +52,18 @@ partial class WinHelper {
         var eye=(System.Windows.Shapes.Path)privacyButton.Child;
         eye.Data=Geometry.Parse(paths[hide?"eye":"eyeOff"]);
         eye.Stroke=hide?Brushes.Gray:SystemInk;
-        eye.Opacity=hide ? .62 : 1;
+        eye.Opacity=hide ? .74 : 1;
         privacyButton.ToolTip=hide?null:"隐私模式";
         System.Windows.Automation.AutomationProperties.SetName(privacyButton,hide?"恢复聊天界面":"隐私模式");
-        conversationHost.Opacity=hide ? .32 : 1;
+        conversationHost.Opacity=hide ? .68 : 1;
         messages.IsHitTestVisible=!hide;
-        UpdateChatSurface();ApplyMessageColors();RefreshConversation();
+        composer.Opacity=hide ? .74 : 1;
+        field.Margin=new Thickness(0,0,hide?0:29,0);
+        placeholder.Foreground=hide?messageInk:SystemInk;
+        candidateCard.Opacity=hide ? .78 : 1;
+        candidateCard.BorderBrush=hide?Brushes.Transparent:rim;
+        UpdateComposerRim();UpdateChatSurface();ApplyMessageColors();Refresh();RefreshConversation();
+        if(Composing)DrawCandidates();
         if(follow)scroll.ScrollToEnd();
         else if(anchorRow!=null){
             scroll.UpdateLayout();

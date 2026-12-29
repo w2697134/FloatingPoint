@@ -97,7 +97,7 @@ partial class WinHelper {
         ShowCandidates(Composing);
         if(!Composing)return;
         var line=new DockPanel();
-        if(pinyin.Page>0||!pinyin.Last){
+        if(!PrivateChat&&(pinyin.Page>0||!pinyin.Last)){
             foreach(int code in new[]{0xff56,0xff55}){
                 bool next=code==0xff56;
                 var page=Button(next?"›":"‹",()=>FeedPinyin(code));
@@ -108,6 +108,7 @@ partial class WinHelper {
             }
         }
         var spelling=Label(pinyin.Preedit,12);
+        if(PrivateChat)spelling.Foreground=messageInk;
         spelling.TextTrimming=TextTrimming.CharacterEllipsis;spelling.TextWrapping=TextWrapping.NoWrap;
         spelling.Margin=new Thickness(5,1,0,1);
         line.Children.Add(spelling);candidates.Children.Add(line);
@@ -118,6 +119,7 @@ partial class WinHelper {
             b.Padding=new Thickness(5,0,5,0);b.Height=25;
             b.MaxWidth=Math.Max(100,panel.Width-65);
             var text=(TextBlock)b.Child;text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;
+            if(PrivateChat)text.Foreground=messageInk;
             if(i==pinyin.Highlight)text.FontWeight=FontWeights.Bold;
             words.Children.Add(b);
         }

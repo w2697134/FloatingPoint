@@ -321,8 +321,9 @@ partial class WinHelper{
         Connection.StoreProfile(local,null);
         model=Connection.ActiveId;
         try{
-            windowK=16;effort="off";box.Text="Reply only OK";
-            Submit();
+            await Task.Delay(210);PressPrivacy();StartTyping();shiftDown=ctrlDown=false;
+            windowK=16;effort="off";Put("Reply only OK");
+            OnKey(13,0,true);OnKey(13,0,false);
             for(int i=0;i<600&&pending!=null;i++)await Task.Delay(150);
             Check(pending==null&&current!=null&&current.rows.Count==2,"real chat finished");
             var row=current.rows[1];
@@ -334,7 +335,8 @@ partial class WinHelper{
                 await Task.Delay(100);
                 rendered=messages.Children.Count==2&&Payload(1).IsVisible&&PaintedPixels()>0;
             }
-            Check(rendered,"real reply visible in WPF");
+            Check(rendered&&PrivateChat&&box.IsVisible&&!sendButton.IsVisible,"real reply visible in private chat");
+            Snapshot("private-ollama");PressPrivacy();
             Console.WriteLine("Real UI submission, model reply, persisted and rendered OK");
             string path=Store.FileFor(current.id);
             NewSession();await Task.Delay(250);
@@ -663,10 +665,15 @@ partial class WinHelper{
                 }
             });
 
-            box.Text="can you see this";Submit();
+            PressPrivacy();StartTyping();shiftDown=ctrlDown=false;
+            foreach(char c in "can you see this"){OnKey(0xE7,c,true);OnKey(0xE7,c,false);}
+            Check(PrivateChat&&typing&&box.IsVisible&&box.Text=="can you see this","type privately before submit");
+            OnKey(13,0,true);OnKey(13,0,false);
             await Task.Delay(160);panel.UpdateLayout();
             Check(pending!=null&&box.Text==""&&scroll.IsVisible,"sent text stays visible");
             Check(messages.Children.Count==1&&((TextBox)((Border)messages.Children[0]).Tag).Text=="can you see this","sent message visible");
+            Check(typing&&PrivateChat&&privateHint.IsVisible&&privateHint.Text=="…","typing remains active while answering");
+            PressPrivacy();
             Check(progress.IsVisible&&progress.Text.Length>0,"activity visible in native view");
             Snapshot("surface-sending");
             PressPrivacy();Check(!progress.IsVisible&&!waiting.IsVisible&&pending!=null,"hide while waiting");
@@ -674,7 +681,7 @@ partial class WinHelper{
             for(int i=0;i<60&&pending!=null;i++)await Task.Delay(50);
             Check(response.IsCompleted&&pending==null&&messages.Children.Count==2,"reply arrived");
             Check(scroll.IsVisible&&((TextBox)((Border)messages.Children[1]).Tag).Text=="rendered reply","reply visible without compositor");
-            Check(PrivateChat&&!composer.IsVisible&&Payload(1).IsVisible,"receive reply in private chat");
+            Check(PrivateChat&&composer.IsVisible&&Payload(1).IsVisible&&!privateHint.IsVisible,"receive reply in private chat");
             PressPrivacy();
             Snapshot("surface-reply");
             Check(PaintedPixels()>0&&Payload(1).IsVisible,"reply painted in window");
@@ -738,30 +745,39 @@ partial class WinHelper{
             .SelectMany(b=>b.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()).Select(x=>x.Child).OfType<Border>().Single();
         Check(typing&&copy.IsVisible&&tray.IsVisible,"ordinary chat before privacy");
         PressPrivacy();await Task.Delay(80);
-        Check(!typing&&PrivateChat&&privacyButton.IsVisible&&!newChatButton.IsVisible&&!chatDismiss.IsVisible,"only privacy control in header");
+        Check(typing&&PrivateChat&&privacyButton.IsVisible&&!newChatButton.IsVisible&&!chatDismiss.IsVisible,"only privacy control in header");
         Check(eyeAt==privacyButton.TranslatePoint(new Point(),panel),"eye stays in place");
-        Check(!composer.IsVisible&&!tray.IsVisible&&!chips.IsVisible&&!progress.IsVisible&&!latest.IsVisible,"hide all chat controls");
+        Check(box.IsVisible&&composer.IsVisible&&composer.Opacity==.74&&composer.BorderBrush==privateActiveRim&&box.Foreground==messageInk,"faint editable composer");
+        Check(privateHint.IsVisible&&privateHint.Text=="附件 × 1","show pending attachment count");
+        Check(!selectors.IsVisible&&!sendButton.IsVisible&&!language.IsVisible&&!tray.IsVisible&&!chips.IsVisible&&!progress.IsVisible&&!latest.IsVisible,"hide all chat controls");
         Check(!copy.IsVisible&&!row.Children[1].IsVisible&&!row.Children[2].IsVisible,"hide inline copy, verification and row tools");
-        Check(conversationHost.Opacity<=.35&&PaintedPixels()>0&&Payload(0).IsVisible&&Payload(1)==code,"dim text remains with formatting");
+        Check(conversationHost.Opacity==.68&&PaintedPixels()>0&&Payload(0).IsVisible&&Payload(1)==code,"dim text remains with formatting");
         Check(((SolidColorBrush)chatFrame.Background).Color.A<=1&&((Border)((StackPanel)((Border)messages.Children[0]).Child).Children[0]).Background==Brushes.Transparent,"no frame or bubble");
         var hit=panel.InputHitTest(scroll.TranslatePoint(new Point(40,16),panel)) as DependencyObject;
         Check(hit!=null&&(hit==scroll||scroll.IsAncestorOf(hit)),"scroll hit in private chat");
         Snapshot("private-rich");Snapshot("dark-private-rich");
-        StartTyping();Submit();Check(!typing&&box.Text==draft&&pending==null,"no invisible input");
+        StopTyping();panel.UpdateLayout();
+        var inputHit=panel.InputHitTest(field.TranslatePoint(new Point(28,16),panel)) as DependencyObject;
+        Check(inputHit!=null&&(inputHit==field||field.IsAncestorOf(inputHit))&&composer.BorderBrush==privateRim,"private field hittable");
+        StartTyping();ctrlDown=false;OnKey(0xA0,0,true);OnKey(13,0,true);OnKey(13,0,false);OnKey(0xA0,0,false);
+        Check(box.Text==draft+"\r\n"&&pending==null&&typing,"private shift enter");
+        OnKey(8,0,true);OnKey(8,0,false);
+        Check(box.Text==draft&&pending==null,"private edit without submission");
         AddPhoto(pic);Record(new Imported{mine=true,image=pic.Data});
         Append("**继续回复");Append("**");FinishStream();
         ShowProgress("reply finished");SetVisibilityLevel(100);
         await Task.Delay(70);
-        Check(!messages.Children[2].IsVisible&&Payload(3).IsVisible&&!progress.IsVisible&&conversationHost.Opacity<=.35,"stream and image respect privacy");
+        Check(!messages.Children[2].IsVisible&&Payload(3).IsVisible&&!progress.IsVisible&&conversationHost.Opacity==.68,"stream and image respect privacy");
         Check(!((StackPanel)((Border)messages.Children[3]).Child).Children[1].IsVisible,"new controls stay hidden");
         HidePanel();Chat();StartTyping();await Task.Delay(230);
-        Check(PrivateChat&&!typing&&privacyButton.IsVisible&&!composer.IsVisible,"private on reopen");
+        Check(PrivateChat&&typing&&privacyButton.IsVisible&&composer.IsVisible&&!sendButton.IsVisible,"private on reopen");
         PressPrivacy();await Task.Delay(70);
+        Check(typing&&composer.Opacity==1&&composer.BorderBrush==activeRim&&sendButton.IsVisible&&language.IsVisible&&selectors.IsVisible,"restore full composer");
         Check(!PrivateChat&&copy.IsVisible&&row.Children[1].IsVisible&&row.Children[2].IsVisible&&chatDismiss.IsVisible,"restore original controls");
         Check(conversationHost.Opacity==1&&chatFrame.Background==paper&&messages.Children[2].IsVisible&&messageInk.Color==ChatInk.Color,"restore current theme");
         Check(box.Text==draft&&tray.IsVisible&&pics.Count==1&&composer.IsVisible&&current.rows[3].text=="**继续回复**","restore draft and new replies");
         SetVisibilityLevel(saved);pics.Clear();box.Clear();DrawTray();ShowProgress("");
-        Console.WriteLine("Private chat OK: fixed eye, text only, hidden input, stream, attachments, reopen and restore");
+        Console.WriteLine("Private chat OK: faint editor, Enter, Shift+Enter, stream, attachments, reopen and restore");
     }
     async Task RenderChecks(){
         Chat();NewSession();StopTyping();await Task.Delay(270);
@@ -805,7 +821,7 @@ partial class WinHelper{
         await PrivateViewChecks();
         CheckTypingHint();
         NewSession();StopTyping();AddMessage("周末有什么安排？",true);AddMessage("上午去公园走走，下午读两章书。",false);
-        await Task.Delay(110);PressPrivacy();Snapshot("privacy-chat");PressPrivacy();
+        await Task.Delay(110);PressPrivacy();StartTyping();Put("那下午呢？");Snapshot("privacy-chat");Snapshot("dark-privacy-chat");box.Clear();PressPrivacy();
         NewSession();StopTyping();
         for(int i=0;i<10;i++)Append(new string('x',1600)+"\n");
         FinishStream();await Task.Delay(100);
@@ -899,6 +915,13 @@ partial class WinHelper{
             foreach(char k in "NIHAO"){tap(k);stable("letter");}
             Console.WriteLine("choices "+pinyin.Choices.Length+" "+pinyin.Preedit);
             Check(Composing&&pinyin.Choices.Length>1,"pinyin candidates");
+            PressPrivacy();
+            Check(Composing&&candidateCard.IsVisible&&candidateCard.Opacity==.78&&box.IsVisible,"private pinyin visible");
+            tap(32);Check(box.Text=="你好"&&!Composing,"private pinyin commit");
+            tap(0xA0);Check(!chinese,"private latin input");tap(0xA0);
+            box.Clear();foreach(char k in "NIHAO")tap(k);
+            PressPrivacy();
+            Check(Composing&&candidateCard.Opacity==1,"pinyin retained when restoring");
             await Preview("pinyin");
             stable("preedit");
             Check(candidateCard.IsVisible&&candidateCard.TranslatePoint(new Point(0,candidateCard.ActualHeight),chatPages).Y<=composer.TranslatePoint(new Point(),chatPages).Y,"candidate overlay above composer");

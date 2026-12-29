@@ -250,7 +250,7 @@ partial class WinHelper
 
     void StartTyping()
     {
-        if (PrivateChat || menu || field == null || !panel.IsVisible) return;
+        if (menu || field == null || !panel.IsVisible || !field.IsVisible) return;
         if(typeJob!=null)typeJob.Cancel();
         if (!typing) {
             shiftDown = GetAsyncKeyState(0x10) < 0; ctrlDown = GetAsyncKeyState(0x11) < 0;
@@ -261,7 +261,7 @@ partial class WinHelper
             shiftKeys.Clear();shiftTap=false;
             languageHeld=false;typingLimit.Reset();typing = true;if(placeholder!=null)placeholder.Visibility=Visibility.Collapsed; typingForeground = GetForegroundWindow();
             anchor = caret = box.Text.Length;
-            if(composer!=null)composer.BorderBrush=activeRim;
+            UpdateComposerRim();
         }
         Sync();
     }
@@ -273,7 +273,7 @@ partial class WinHelper
         CancelPinyin();
         typing = false;if(placeholder!=null&&box.Text.Length==0)placeholder.Visibility=Visibility.Visible; keys.Stop(); blink.Stop();
         cursor.Visibility = Visibility.Hidden;
-        if(composer!=null)composer.BorderBrush=rim;
+        UpdateComposerRim();
         box.Select(caret, 0);
     }
 

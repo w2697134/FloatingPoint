@@ -39,12 +39,12 @@ partial class WinHelper {
     void ApplyColors(){
         if(dot!=null)SetDotTint(dot);
         UpdateVisibility();
-        box.Foreground=ChatInk;box.FontWeight=measure.FontWeight=Weights[chatWeight];
-        if(cursor!=null)cursor.Fill=ChatInk;
+        box.Foreground=messageInk;box.FontWeight=measure.FontWeight=Weights[chatWeight];
+        if(cursor!=null)cursor.Fill=messageInk;
         ApplyMessageColors();
     }
     void ApplyMessageColors(){
-        messageInk.Color=PrivateChat?Color.FromRgb(124,126,129):ChatInk.Color;
+        messageInk.Color=PrivateChat?Color.FromRgb(116,118,121):ChatInk.Color;
         welcome.Foreground=messageInk;welcome.FontWeight=Weights[chatWeight];
         foreach(Border b in messages.Children){
             var t=b.Tag as TextBox;

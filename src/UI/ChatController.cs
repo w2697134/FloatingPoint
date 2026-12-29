@@ -48,7 +48,6 @@ partial class WinHelper {
     }
     async void Submit()
     {
-        if(PrivateChat)return;
         if(importing||managingProviders)return;
         if(!CustomModel){ChooseConnection();return;}
         if(model!=Connection.ActiveId){Notice("原模型不可用，请重新选择");return;}
@@ -72,7 +71,7 @@ partial class WinHelper {
         StopPlayback();
         var photos=pics.ToArray();pics.Clear();DrawTray();
         if(current!=null){current.draft=null;current.draftPics=null;current.voiceDraft=null;current.documentDraft=null;}
-        CloseCapacity();StopTyping();box.Clear();
+        CloseCapacity();if(!PrivateChat)StopTyping();box.Clear();
         foreach(var picture in photos){Record(new Imported{mine=true,image=picture.Data});AddPhoto(picture);}
         if(s.Length>0){
             Record(new Imported{mine=true,text=s,voices=parts});

@@ -79,7 +79,8 @@ partial class WinHelper {
         actions.Children.Add(MakeAudioAttach());actions.Children.Add(sendButton);
         var controls=new DockPanel{Margin=new Thickness(3,0,4,4)};
         Add(controls,actions,Dock.Right);controls.Children.Add(fit);
-        var input=new DockPanel();Add(input,controls,Dock.Bottom);
+        var input=new DockPanel();Add(input,NormalChat(controls),Dock.Bottom);
+        NormalChat(fit); // Compact windows move the selectors outside the toolbar.
         Action adapt=()=>{
             bool small=panel.Width<290&&panel.Height>320;
             if(small&&controls.Children.Contains(fit)){
@@ -95,11 +96,14 @@ partial class WinHelper {
         System.Windows.Automation.AutomationProperties.SetName(sendButton,"发送或停止");
         placeholder=Label("输入消息…",13);
         placeholder.Margin=new Thickness(12,0,0,0);placeholder.IsHitTestVisible=false;
-        entry.Children.Add(placeholder);entry.Children.Add(LanguageButton());
-        input.Children.Add(entry);
+        entry.Children.Add(placeholder);entry.Children.Add(NormalChat(LanguageButton()));
+        privateHint=Label("",11);privateHint.Foreground=messageInk;privateHint.Visibility=Visibility.Collapsed;
+        privateHint.Margin=new Thickness(3,0,8,0);privateHint.IsHitTestVisible=false;
+        var inputLine=new DockPanel();Add(inputLine,privateHint,Dock.Right);inputLine.Children.Add(entry);
+        input.Children.Add(inputLine);
         composer=new Border{Child=input,Background=Brushes.Transparent,CornerRadius=new CornerRadius(14),
             BorderThickness=new Thickness(1),BorderBrush=rim,Margin=new Thickness(0,5,0,0),SnapsToDevicePixels=true};
-        Add(root,NormalChat(composer),Dock.Bottom);
+        Add(root,composer,Dock.Bottom);
         chips=new StackPanel();
         chips.Margin=new Thickness(0,1,0,1);
         DrawChips();
@@ -126,6 +130,7 @@ partial class WinHelper {
     void Refresh()
     {
         if(menu||field==null||selectors==null||sendButton==null)return;
+        UpdatePrivateHint();
         if(placeholder!=null)placeholder.Visibility=box.Text.Length==0&&!typing?Visibility.Visible:Visibility.Collapsed;
         var desired=pending==null?(UIElement)arrow:stopGlyph;
         if(sendButton.Child!=desired)sendButton.Child=desired;
@@ -137,7 +142,7 @@ partial class WinHelper {
         sendButton.Opacity=pending==null&&box.Text.Length==0&&!HasAttachments ? .6:1;
         measure.Text=box.Text.EndsWith("\n")?box.Text+" ":box.Text;
         measure.Measure(new Size(Math.Max(20,panel.Width-99),Double.PositiveInfinity));
-        field.Height=Limit(Math.Ceiling(measure.DesiredSize.Height)+14,38,Limit(panel.Height-(pics.Count>0?191:143),38,100));
+        field.Height=PrivateChat?38:Limit(Math.Ceiling(measure.DesiredSize.Height)+14,38,Limit(panel.Height-(pics.Count>0?191:143),38,100));
         double width=Math.Floor((panel.Width-40)*.84);
         if(width!=lastBubbleWidth){
             lastBubbleWidth=width;

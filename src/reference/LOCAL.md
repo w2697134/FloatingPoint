@@ -1,9 +1,9 @@
-﻿# 浮点桌面版 2.3.3 · 本地配置参考（给接收电脑的 Agent）
+﻿# 浮点桌面版 2.3.4 · 本地配置参考（给接收电脑的 Agent）
 
 请按这份参考在我这台 Windows x64 电脑上配置并验收浮点。保留已有模型、数据和配置。优先采用本机 Ollama。如果用户已有其他本地服务或指定了其他模型，按对应分支配置，不要换模型、改成云端或重复安装。以下是参考值，磁盘路径、显存和已有服务以接收电脑为准。改全局设置、下载大文件或中断其他任务前先确认。
 
 ## 软件
-如果已经解压本版，直接使用，不必重装。否则从 https://github.com/w2697134/FloatingPoint/releases/tag/desktop-v2.3.3 获取 FloatingPoint-Desktop-2.3.3-win-x64.zip 及 SHA256SUMS.txt，校验再完整解压，保留 native。需要 .NET Framework 4.8 和管理员启动。不要改用旧版 2.0.0。浮点可自动运行模型生成的代码，请只用可信输入。
+如果已经解压本版，直接使用，不必重装。否则从 https://github.com/w2697134/FloatingPoint/releases/tag/desktop-v2.3.4 获取 FloatingPoint-Desktop-2.3.4-win-x64.zip 及 SHA256SUMS.txt，校验再完整解压，保留 native。需要 .NET Framework 4.8 和管理员启动。不要改用旧版 2.0.0。浮点可自动运行模型生成的代码，请只用可信输入。
 
 ## 先识别实际运行环境
 1. 问清用户指定的模型和运行服务，优先沿用现有环境。检查服务的实际地址、模型 ID、量化、支持的图像和思考能力、可用显存。Qwen 9B 只是参考模型。要纯本地推理，请排除 :cloud、-cloud 标签及转发到云端的代理。localhost 只代表接口在本机。

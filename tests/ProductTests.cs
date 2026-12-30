@@ -186,7 +186,46 @@ partial class WinHelper{
         p.speed=6000;int sent=0;
         Check(ClipboardTyper.Play("abc",p,CancellationToken.None,()=>sent==0,x=>{sent++;return true;},n=>{})=="已停止"&&sent==1,"human typing stops on focus change");
     }
+    void BlockTypingChecks(){
+        var p=new TypeProfile{code=true,keys=false};
+        string sample=p.Prepare("class Main {\r\n  void run(){\r\n    print(\"{test}\");\r\n  }\r\n}");
+        foreach(string mode in new[]{"plain","immediate","onEnter"}){
+            // Replay the actual scan codes with existing text on both sides.
+            string value="prefix\n\nsuffix";int at=7;bool deferred=false;
+            for(int i=0;i<sample.Length;i++){
+                var strokes=ClipboardTyper.EncodeForTyping(sample[i].ToString(),p,IntPtr.Zero,false);
+                foreach(var k in strokes){
+                    if((k.flags&2)!=0)continue;
+                    if(k.flags==9&&k.scan==0x4b){at--;continue;}
+                    if(k.flags==9&&k.scan==0x4d){at++;continue;}
+                    if(k.flags==8&&k.scan==14){
+                        Check(value[at-1]=='0',"only remove our temporary digit");
+                        value=value.Remove(--at,1);continue;
+                    }
+                    char ch=k.flags==8&&k.scan==28?'\n':(char)k.scan;
+                    if(deferred&&ch=='\n')value=value.Insert(at,"\n}");
+                    bool opener=ch=='{'&&value[at]=='\n';
+                    deferred=opener&&mode=="onEnter";
+                    if(opener&&mode=="immediate")value=value.Insert(at,"}");
+                    value=value.Insert(at++,ch.ToString());
+                }
+            }
+            Check(value=="prefix\n"+sample+"\nsuffix"&&at==7+sample.Length,"exact nested braces "+mode);
+        }
+        foreach(bool keys in new[]{true,false}){
+            p.keys=keys;p.code=true;
+            var original=ClipboardTyper.Encode("{",keys,IntPtr.Zero,false);
+            foreach(string unit in new[]{"}","[",")","😀","0","\n"})
+                Check(ClipboardTyper.Encode(unit,keys,IntPtr.Zero,false).SequenceEqual(ClipboardTyper.EncodeForTyping(unit,p,IntPtr.Zero,false)),"non-opener untouched");
+            var batch=ClipboardTyper.EncodeForTyping("{",p,IntPtr.Zero,false);
+            Check(batch.Length==original.Length+8&&batch.Skip(4).Take(original.Length).SequenceEqual(original),"single guarded key batch");
+            p.code=false;
+            Check(original.SequenceEqual(ClipboardTyper.EncodeForTyping("{",p,IntPtr.Zero,false)),"ordinary typing untouched");
+        }
+        Console.WriteLine("Code input OK: nested blocks, immediate/deferred pairing, plain text and surrounding content");
+    }
     async Task TypingToolChecks(){
+        BlockTypingChecks();
         await TypingRateChecks();
         var p=new TypeProfile();
         p.Load(new[]{"cpm=3000","keys=1","human=1","code=1"});
@@ -839,6 +878,30 @@ partial class WinHelper{
         Check(welcome.IsVisible&&messages.Children.Count==0&&PaintedPixels()>0,"new conversation visible");
         Console.WriteLine("Native frames OK: empty, resize, reopen, long text, math, table, code and result details");
     }
+    void DesktopLaunchChecks(){
+        string token=Guid.NewGuid().ToString("N");
+        string signalName=@"Local\FloatTest.Wake."+token;
+        int prompts=0;
+        Bootstrap.RequestDesktop(signalName,()=>{
+            prompts++;
+            using(var repeated=Task.Run(()=>Bootstrap.RequestDesktop(signalName,()=>{prompts++;return null;})))
+                Check(repeated.Wait(3000),"concurrent launch returns promptly");
+            throw new System.ComponentModel.Win32Exception(1223);
+        });
+        Check(prompts==1,"one prompt on simultaneous cold start and cancel");
+        Bootstrap.RequestDesktop(signalName,()=>{prompts++;return null;});
+        Check(prompts==2,"cancellation releases startup gate");
+        Bootstrap.RunSingle(@"Local\FloatTest.Lock."+token,signalName,signal=>{
+            for(int i=0;i<3;i++){
+                Bootstrap.RequestDesktop(signalName,()=>{prompts++;return null;});
+                Check(signal.WaitOne(50)&&prompts==2,"running instance wakes without elevation");
+            }
+        });
+        var info=Bootstrap.ElevatedStartInfo(new[]{"untrusted","--restore"});
+        Check(info.UseShellExecute&&info.Verb=="runas"&&info.Arguments=="--elevated-start"&&info.FileName==typeof(Bootstrap).Assembly.Location,"elevate only current executable");
+        Check(Bootstrap.ElevatedStartInfo(new[]{"--restore"}).Arguments==Bootstrap.AdminRestore,"keep restore startup");
+        Console.WriteLine("Wake OK: single cold prompt, cancel, retry and three warm launches");
+    }
     async void RunProductTests(){
         int status=1;
         try{
@@ -852,6 +915,7 @@ partial class WinHelper{
                 await RenderChecks();
                 status=0;return;
             }
+            DesktopLaunchChecks();
             Check(Bootstrap.InitialTint(folder)==unchecked((int)0xff4285F4),"first launch fallback color");
             File.WriteAllText(Path.Combine(folder,"colors.txt"),"#5B866E\n#01FFFFFF");
             Check(Bootstrap.InitialTint(folder)==unchecked((int)0xff5b866e),"first frame uses saved color");

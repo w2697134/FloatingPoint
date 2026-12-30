@@ -116,6 +116,24 @@ internal static class ClipboardTyper {
         }
         return seq.ToArray();
     }
+    // Pairing can happen on the opener or on a later Enter. Intercept only
+    // the opener in code mode and always emit the supplied closing braces.
+    internal static Stroke[] EncodeForTyping(string unit,TypeProfile profile,IntPtr layout,bool caps){
+        var key=Encode(unit,profile.keys,layout,caps);
+        if(!profile.code||unit!="{")return key;
+
+        // A digit to the right prevents both immediate pairing and Ace's deferred
+        // close-on-Enter. Remove the digit in the same SendInput batch. Never
+        // discard a trailing brace or send Delete into the rest of the document.
+        const uint unicode=4,scan=8,extended=1;
+        var seq=new List<Stroke>(key.Length+8);
+        Pair(seq,'0',unicode);
+        Pair(seq,0x4b,scan|extended); // Left
+        seq.AddRange(key);
+        Pair(seq,0x4d,scan|extended); // Right
+        Pair(seq,0x0e,scan); // Backspace over the temporary digit
+        return seq.ToArray();
+    }
     static bool Modified(){
         return GetAsyncKeyState(16)<0||GetAsyncKeyState(17)<0||GetAsyncKeyState(18)<0||GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0;
     }
@@ -130,7 +148,7 @@ internal static class ClipboardTyper {
             while(Modified()){
                 if(stop.WaitHandle.WaitOne(10)||!target.Same()||held.ElapsedMilliseconds>5000)return false;
             }
-            var keys=Encode(unit,profile.keys,target.layout,target.caps);
+            var keys=EncodeForTyping(unit,profile,target.layout,target.caps);
             return target.Same()&&!stop.IsCancellationRequested&&SendInput((uint)keys.Length,keys,40)==keys.Length;
         },progress);
     }

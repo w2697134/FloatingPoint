@@ -1,12 +1,12 @@
 ﻿# 浮点 · Windows 桌面助手
 
-[下载 2.3.5 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.5/FloatingPoint-Desktop-2.3.5-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.5/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
+[下载 2.3.6 便携 ZIP](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.6/FloatingPoint-Desktop-2.3.6-win-x64.zip) · [校验值](https://github.com/w2697134/FloatingPoint/releases/download/desktop-v2.3.6/SHA256SUMS.txt) · [交给外部 Agent 的安装说明](AGENTS.md)
 
 保留桌面浮点的普通 AI 聊天、图片问答、Markdown 和公式、样例验证、截图、系统录音、模拟打字和自定义快捷键。没有内置 Agent、转写引擎、模型权重或账号。
 
 ## 第一次使用
 
-1. 在 Windows x64 上完整解压 ZIP，保留 native 目录，退出旧版再打开浮点.exe。需 .NET Framework 4.8。程序未签名，启动会请求管理员权限。只在可信环境中使用。程序可能在本机编译、运行模型生成的代码。
+1. 在 Windows x64 上完整解压 ZIP，保留 native 目录，退出旧版再打开浮点.exe。需 .NET Framework 4.8。程序未签名，完全退出后启动会请求管理员权限。只在可信环境中使用。程序可能在本机编译、运行模型生成的代码。
 2. 首次打开会检测本机 Ollama、LM Studio 和已下载的模型。未运行的服务可选对应协议后点「获取模型」。本地模型报告的文本、识图、思考能力会显示在首选模型下方，未报告时可手动测试。已有可用配置的用户跳过首次设置。
 3. 选实际使用的服务，核对地址，点「获取模型」。也可以手填 ID，搜索、多选，再选首选模型。点「测试并保存」。需要看图时再点「测试识图」。云端测试可能计费。
 4. 点「测试并保存」一次，之后从聊天框切换「本地 / 云端」。两个入口分别记住上一次手动选择的模型。未配置的一类会打开对应的设置页，取消不切换。切换会保留原会话和草稿，不转发历史。右键浮点 → 其他 → 模型管理，可管理多个供应商和模型，单独设定下次启动默认值。
@@ -27,6 +27,12 @@
 [本地详细参考](src/reference/LOCAL.md) · [云端详细参考](src/reference/CLOUD.md)
 
 首次没有预选供应商或指定模型。配置参考中的参数只作示例。模型管理和编辑页均可点「复制本地参考」或「复制云端参考」，将不含个人信息的内置说明发给外部助手。
+
+## 2.3.6 重复打开和模拟打字
+
+浮点运行时，点击任务栏或桌面快捷方式直接唤醒原会话。完全退出后再启动才请求管理员权限。请使用普通快捷方式，无需额外勾选「以管理员身份运行」。
+
+开启「工具 → 模拟打字 → 代码模式」后，修复了 Ace 和 CodeMirror 编辑器中左花括号触发的重复补全。保留源码原有的右花括号，按键和文字两种输入方式均生效。普通输入不变。
 
 ## 2.3.5 聊天隐私模式
 

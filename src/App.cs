@@ -17,8 +17,8 @@ using Screen = System.Windows.Forms.Screen;
 using CursorPos = System.Windows.Forms.Cursor;
 using Path = System.IO.Path;
 
-[assembly: AssemblyVersion("2.3.5.0")]
-[assembly: AssemblyFileVersion("2.3.5.0")]
+[assembly: AssemblyVersion("2.3.6.0")]
+[assembly: AssemblyFileVersion("2.3.6.0")]
 [assembly: AssemblyTitle("浮点")]
 [assembly: AssemblyProduct("浮点")]
 [assembly: AssemblyDescription("桌面悬浮对话工具")]
@@ -402,7 +402,7 @@ partial class WinHelper : Application
     // Read the legacy message format.
     public sealed class Imported {public System.Collections.Generic.List<CodeCheck.Trial> trials{get;set;} public string verification{get;set;} public bool incomplete{get;set;} public VoicePart[] voices{get;set;} public string image{get;set;} public bool mine{get;set;} public bool error{get;set;} public string text{get;set;} public string session{get;set;} }
     void Restore(string[] args){
-        if(args.Length!=1||args[0]!="--restore")return;
+        if(args.Length!=1||(args[0]!="--restore"&&args[0]!=Bootstrap.AdminRestore))return;
         string file=Path.Combine(folder,"upgrade.bin");
         try{
             var bytes=System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(file),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
